@@ -71,6 +71,7 @@ GPU로 임베딩을 돌리려면 PyTorch를 CUDA 버전으로 설치합니다.
 
 PostgreSQL을 설치하고 pgvector 확장을 설치합니다.
 (Windows는 pgvector 공식 안내의 Windows 설치 방법을 따릅니다.)
+Windows 전체 설치 순서는 [docs/setup_windows.md](docs/setup_windows.md)에 있습니다.
 
 ```bash
 psql -U postgres -c "CREATE DATABASE hospital_galkka;"

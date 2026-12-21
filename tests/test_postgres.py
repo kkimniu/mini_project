@@ -1,0 +1,123 @@
+"""PostgreSQL + pgvector 통합 테스트.
+
+TEST_DATABASE_URL이 있을 때만 돕니다. 테스트마다 테이블을 비우고 시작합니다.
+반드시 테스트 전용 DB를 쓰세요. 예:
+    TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/sub3_test pytest tests/test_postgres.py
+"""
+
+import os
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from api.db import PostgresRepository
+from api.models import ConsultIn, DogIn, Hospital, Record, Source
+from api.pipeline import Services, consult
+from tests.conftest import FakeAgent, FakeEmbedder
+
+URL = os.getenv("TEST_DATABASE_URL")
+pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL이 없어 건너뜁니다.")
+
+NOW = datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
+
+
+def unit_vec(i: int) -> list[float]:
+    """i번째 칸만 1인 1024차원 벡터."""
+    v = [0.0] * 1024
+    v[i] = 1.0
+    return v
+
+
+@pytest.fixture
+def repo():
+    r = PostgresRepository(URL)
+    r.init_schema()
+    r.conn.execute("TRUNCATE consultations, dogs, vet_docs, hospitals RESTART IDENTITY CASCADE")
+    yield r
+    r.conn.close()
+
+
+def make_record(dog_id, when, **kw) -> Record:
+    base = dict(dog_id=dog_id, created_at=when, message="토했어요", symptoms=["구토"],
+                level="관찰", answer="답", reasons=["이유"])
+    return Record(**{**base, **kw})
+
+
+def test_dog_roundtrip(repo):
+    dog = repo.create_dog(DogIn(name="콩이", breed="말티즈", age_years=3, weight_kg=3.2,
+                                sex="수컷", neutered=True, conditions="슬개골"))
+    assert dog.id == 1
+    assert repo.get_dog(1) == dog
+    assert repo.get_dog(99) is None
+    repo.create_dog(DogIn(name="초코"))
+    assert [d.name for d in repo.list_dogs()] == ["콩이", "초코"]
+
+
+def test_record_roundtrip_keeps_json_fields(repo):
+    repo.create_dog(DogIn(name="콩이"))
+    rec = make_record(
+        1, NOW, rule="초콜릿 섭취", level="응급",
+        sources=[Source(title="자료", url="https://example.org", snippet="요약")],
+        hospitals=[Hospital(name="가까운병원", address="서울", phone=None, lat=37.5, lon=127.0, distance_km=0.4)],
+    )
+    saved = repo.save_record(rec)
+    assert saved.id == 1
+    [got] = repo.list_records(1)
+    assert got == saved
+    assert got.sources[0].title == "자료" and got.hospitals[0].distance_km == 0.4
+    assert got.reasons == ["이유"] and got.symptoms == ["구토"]
+
+
+def test_records_since_and_list_order(repo):
+    repo.create_dog(DogIn(name="콩이"))
+    repo.create_dog(DogIn(name="초코"))
+    for days in (5, 2, 1):
+        repo.save_record(make_record(1, NOW - timedelta(days=days), message=f"{days}일 전"))
+    repo.save_record(make_record(2, NOW - timedelta(days=1), message="다른 강아지"))
+
+    since = repo.records_since(1, NOW - timedelta(days=3))
+    assert [r.message for r in since] == ["2일 전", "1일 전"]  # 오래된 순, 다른 강아지 제외
+    assert [r.message for r in repo.list_records(1)] == ["1일 전", "2일 전", "5일 전"]  # 최신 순
+    assert len(repo.list_records(1, limit=2)) == 2
+
+
+def test_search_docs_orders_by_cosine_similarity(repo):
+    near = repo.add_doc("가까운 자료", "q", "a", "AI Hub", "https://example.org", unit_vec(0))
+    far = repo.add_doc("먼 자료", None, "a", "AI Hub", None, unit_vec(1))
+    query = [0.0] * 1024
+    query[0], query[1] = 0.9, 0.1
+    docs = repo.search_docs(query, 2)
+    assert [d["id"] for d in docs] == [near, far]
+    assert docs[0]["score"] > 0.99 and docs[1]["score"] < 0.2
+    assert docs[0]["source_url"] == "https://example.org" and docs[1]["source_url"] is None
+    assert len(repo.search_docs(query, 1)) == 1
+
+
+def test_nearby_hospitals_sorted_and_limited(repo):
+    repo.add_hospital("가까운동물병원", "서울 강남구", "02-000-0000", 37.5000, 127.0360)
+    repo.add_hospital("조금먼동물병원", None, None, 37.5300, 127.0276)
+    repo.add_hospital("부산동물병원", "부산", None, 35.1, 129.0)  # 반경 밖
+    found = repo.nearby_hospitals(37.4979, 127.0276, 5.0, 5)
+    assert [h.name for h in found] == ["가까운동물병원", "조금먼동물병원"]
+    assert found[0].distance_km < found[1].distance_km <= 5.0
+    assert [h.name for h in repo.nearby_hospitals(37.4979, 127.0276, 5.0, 1)] == ["가까운동물병원"]
+    assert repo.nearby_hospitals(37.4979, 127.0276, 0.1, 5) == []
+
+
+def test_consult_repeat_rule_with_real_db(repo):
+    """같은 증상 3번이면 응급도가 오르고, 기록이 DB에 남습니다."""
+    repo.create_dog(DogIn(name="콩이", breed="말티즈", age_years=3, weight_kg=3.2))
+    repo.add_hospital("가까운동물병원", "서울 강남구", "02-000-0000", 37.5000, 127.0360)
+    s = Services(repo=repo, embedder=FakeEmbedder(), agent=FakeAgent(),
+                 find_location=lambda q: {"lat": 37.4979, "lon": 127.0276, "label": q}, rag_min_score=0.5)
+
+    for days in (2, 1):
+        first = consult(ConsultIn(dog_id=1, message="토를 했어요"), s, NOW - timedelta(days=days))
+        assert first.level == "관찰"
+    out = consult(ConsultIn(dog_id=1, message="또 토했어요", location="강남역"), s, NOW)
+
+    assert out.level == "주의"
+    assert any("최근 3일 동안 구토 3번" in r for r in out.reasons)
+    assert [h.name for h in out.hospitals] == ["가까운동물병원"]
+    assert len(repo.list_records(1)) == 3
+    assert repo.list_records(1)[0].level == "주의"

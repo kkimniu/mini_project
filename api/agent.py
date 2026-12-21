@@ -12,6 +12,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Callable
 
+import anthropic
+
 SYSTEM_PROMPT = """당신은 '병원갈까'의 반려견 건강 상담 도우미입니다.
 보호자가 적은 강아지 증상을 보고, 지금 병원에 가야 하는지 판단을 돕습니다.
 
@@ -77,7 +79,35 @@ MAX_TURNS = 6
 
 
 class AgentError(RuntimeError):
-    pass
+    """상담 실패. message는 사용자에게 보여 줄 한국어 문장, status_code는 HTTP 상태 코드입니다."""
+
+    def __init__(self, message: str, status_code: int = 502) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+
+
+def translate_api_error(e: anthropic.APIError) -> AgentError:
+    """Claude API 예외를 타입별로 나눠 사용자용 오류로 바꿉니다. 구체적인 예외부터 확인합니다."""
+    if isinstance(e, anthropic.AuthenticationError):
+        return AgentError("AI 서버의 API 키가 올바르지 않습니다. 서버 설정(ANTHROPIC_API_KEY)을 확인해 주세요.", 503)
+    if isinstance(e, anthropic.PermissionDeniedError):
+        return AgentError("AI 서버의 API 키에 이 기능을 쓸 권한이 없습니다. 서버 설정을 확인해 주세요.", 503)
+    if isinstance(e, anthropic.PaymentRequiredError):
+        return AgentError("AI 사용 한도나 결제에 문제가 있습니다. 서버 관리자에게 알려 주세요.", 503)
+    if isinstance(e, anthropic.RateLimitError):
+        return AgentError("요청이 많아 AI가 바로 답하지 못합니다. 잠시 뒤에 다시 시도해 주세요.", 429)
+    if isinstance(e, anthropic.APITimeoutError):
+        return AgentError("AI 답변이 너무 늦어 멈췄습니다. 잠시 뒤에 다시 시도해 주세요.", 504)
+    if isinstance(e, anthropic.APIConnectionError):
+        return AgentError("AI 서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.", 502)
+    if isinstance(e, anthropic.InternalServerError):  # 과부하(529)와 서버 오류(5xx)
+        return AgentError("AI 서버가 일시적으로 바쁩니다. 잠시 뒤에 다시 시도해 주세요.", 503)
+    if isinstance(e, anthropic.BadRequestError):
+        return AgentError("AI에게 보낸 요청이 올바르지 않습니다. 개발자에게 알려 주세요.", 502)
+    if isinstance(e, anthropic.APIStatusError):
+        return AgentError(f"AI 서버가 오류를 돌려줬습니다. (코드 {e.status_code})", 502)
+    return AgentError("AI 상담 중 알 수 없는 오류가 났습니다.", 502)
 
 
 @dataclass
@@ -98,21 +128,24 @@ def run_agent(client, model: str, message: str, tools: dict[str, ToolFn]) -> Age
     retrieved: dict[int, dict] = {}
 
     for _ in range(MAX_TURNS):
-        response = client.beta.messages.create(
-            model=model,
-            max_tokens=16000,
-            system=SYSTEM_PROMPT,
-            tools=TOOLS,
-            messages=messages,
-            thinking={"type": "adaptive"},
-            output_config={
-                "effort": "medium",
-                "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA},
-            },
-            # 안전 분류기가 요청을 거절하면 서버가 다른 모델로 이어서 답하게 합니다.
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-        )
+        try:
+            response = client.beta.messages.create(
+                model=model,
+                max_tokens=16000,
+                system=SYSTEM_PROMPT,
+                tools=TOOLS,
+                messages=messages,
+                thinking={"type": "adaptive"},
+                output_config={
+                    "effort": "medium",
+                    "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA},
+                },
+                # 안전 분류기가 요청을 거절하면 서버가 다른 모델로 이어서 답하게 합니다.
+                betas=["server-side-fallback-2026-07-01"],
+                fallbacks="default",
+            )
+        except anthropic.APIError as e:
+            raise translate_api_error(e) from e
 
         if response.stop_reason == "refusal":
             raise AgentError("AI가 이 요청에 답하지 않았습니다.")
@@ -150,10 +183,13 @@ def run_agent(client, model: str, message: str, tools: dict[str, ToolFn]) -> Age
         text = next((b.text for b in response.content if b.type == "text"), None)
         if text is None:
             raise AgentError("AI 답변이 비어 있습니다.")
-        data = json.loads(text)
-        return AgentResult(
-            level=data["level"], answer=data["answer"], reasons=data["reasons"],
-            used_doc_ids=data["used_doc_ids"], retrieved_docs=retrieved,
-        )
+        try:
+            data = json.loads(text)
+            return AgentResult(
+                level=data["level"], answer=data["answer"], reasons=data["reasons"],
+                used_doc_ids=data["used_doc_ids"], retrieved_docs=retrieved,
+            )
+        except (json.JSONDecodeError, KeyError, TypeError) as e:
+            raise AgentError("AI 답변의 형식이 올바르지 않습니다. 다시 시도해 주세요.") from e
 
     raise AgentError("도구 호출이 너무 많아 상담을 멈췄습니다.")

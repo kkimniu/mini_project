@@ -14,12 +14,14 @@ from typing import Callable
 from . import rules
 from .agent import AgentResult
 from .db import Repository
-from .hospitals import search_hospitals
+from .hospitals import KakaoError, search_hospitals
 from .models import ConsultIn, ConsultOut, Dog, Record, Source
 from .rag import Embedder, search_vet_docs
 
 PROFILE_DAYS = 7
 NO_LOCATION_NOTICE = "위치를 입력하면 근처 동물병원을 찾아 드립니다."
+NO_KAKAO_NOTICE = "위치 검색 설정(카카오 키)이 없어 병원 안내를 할 수 없습니다. 가까운 동물병원에 직접 문의해 주세요."
+KAKAO_FAIL_NOTICE = "병원 안내를 가져오지 못했습니다. 가까운 동물병원에 직접 문의해 주세요."
 HOSPITAL_NOTICE = "영업시간 정보가 없습니다. 방문 전에 꼭 전화로 확인해 주세요."
 
 
@@ -109,15 +111,22 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
     # 4. 근처 동물병원
     hospitals, notice = [], None
     if level in ("응급", "주의"):
-        if req.location and s.find_location:
-            place = s.find_location(req.location)
-            if place:
-                hospitals = search_hospitals(s.repo, place["lat"], place["lon"])
-                notice = HOSPITAL_NOTICE if hospitals else "반경 5km 안에서 동물병원을 찾지 못했습니다."
-            else:
-                notice = "입력한 위치를 찾지 못했습니다. 주소나 역 이름으로 다시 입력해 주세요."
-        else:
+        if not req.location:
             notice = NO_LOCATION_NOTICE
+        elif s.find_location is None:
+            notice = NO_KAKAO_NOTICE
+        else:
+            # 카카오 실패는 상담 전체를 실패시키지 않고, 병원 안내만 빼고 알립니다.
+            try:
+                place = s.find_location(req.location)
+            except KakaoError as e:
+                place, notice = None, f"{e.message} {KAKAO_FAIL_NOTICE}"
+            else:
+                if place:
+                    hospitals = search_hospitals(s.repo, place["lat"], place["lon"])
+                    notice = HOSPITAL_NOTICE if hospitals else "반경 5km 안에서 동물병원을 찾지 못했습니다."
+                else:
+                    notice = "입력한 위치를 찾지 못했습니다. 주소나 역 이름으로 다시 입력해 주세요."
 
     # 5. 기록 저장
     saved = s.repo.save_record(Record(
