@@ -13,106 +13,234 @@ from dotenv import load_dotenv
 
 load_dotenv()
 API_URL = os.getenv("API_URL", "http://localhost:8000")
-LEVEL_STYLE = {"응급": ("🚨", "error"), "주의": ("⚠️", "warning"), "관찰": ("👀", "info")}
+
+# 응급도별 (아이콘, 색, 한 줄 안내)
+LEVELS = {
+    "응급": ("🚨", "red", "지금 바로 동물병원에 가야 합니다."),
+    "주의": ("⚠️", "orange", "오늘 안에 동물병원 상담을 권합니다."),
+    "관찰": ("👀", "green", "집에서 지켜보며 변화를 기록해 주세요."),
+}
+LEVEL_BOX = {"응급": st.error, "주의": st.warning, "관찰": st.success}
+RULE_PREFIXES = ("응급 규칙", "반복 규칙")
 
 st.set_page_config(page_title="병원갈까", page_icon="🐶")
 
 
-def api(method: str, path: str, **kwargs):
+class ApiError(Exception):
+    pass
+
+
+def call_api(method: str, path: str, **kwargs):
+    """API를 부릅니다. 실패하면 사용자에게 보여 줄 문장으로 ApiError를 냅니다."""
     try:
         res = httpx.request(method, f"{API_URL}{path}", timeout=120, **kwargs)
     except httpx.HTTPError:
-        st.error(f"AI 서버({API_URL})에 연결하지 못했습니다. 서버가 켜져 있는지 확인해 주세요.")
-        st.stop()
+        raise ApiError("AI 서버에 연결하지 못했습니다. 서버가 켜져 있는지 확인해 주세요.")
     if res.status_code >= 400:
-        st.error(res.json().get("detail", "요청에 실패했습니다."))
-        st.stop()
+        try:
+            detail = res.json().get("detail")
+        except ValueError:
+            detail = None
+        if res.status_code >= 500:
+            reason = detail if isinstance(detail, str) else "AI 서버에 문제가 생겼습니다."
+            raise ApiError(f"{reason}\n\n잠시 뒤 다시 시도해 주세요. "
+                           "급하면 기다리지 말고 동물병원에 전화해 주세요.")
+        if not isinstance(detail, str):
+            detail = "요청을 처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요."
+        raise ApiError(detail)
     return res.json()
 
 
-def show_result(r: dict) -> None:
-    icon, kind = LEVEL_STYLE[r["level"]]
-    getattr(st, kind)(f"{icon} 응급도: **{r['level']}**")
-    st.markdown(r["answer"].replace("\n", "  \n"))  # 줄바꿈 유지
+def api(method: str, path: str, **kwargs):
+    """실패하면 화면에 오류를 보이고 멈춥니다."""
+    try:
+        return call_api(method, path, **kwargs)
+    except ApiError as e:
+        st.error(str(e))
+        st.stop()
 
-    with st.expander("판정 이유", expanded=True):
-        for reason in r["reasons"]:
+
+def to_kst(value: str) -> pd.Timestamp:
+    ts = pd.Timestamp(value)
+    ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts
+    return ts.tz_convert("Asia/Seoul")
+
+
+def level_badge(level: str) -> str:
+    icon, color, _ = LEVELS[level]
+    return f":{color}-badge[{icon} {level}]"
+
+
+def show_reasons(reasons: list[str], rule: str | None) -> None:
+    st.markdown("**판정 이유**")
+    if rule and not any(x.startswith("응급 규칙") for x in reasons):
+        st.warning(f"규칙으로 바로 판정했습니다: **{rule}**", icon="📌")
+    for reason in reasons:
+        if reason.startswith(RULE_PREFIXES):
+            st.warning(reason, icon="📌")
+        else:
             st.markdown(f"- {reason}")
-    if r["sources"]:
-        with st.expander("참고한 자료"):
-            for s in r["sources"]:
-                title = f"[{s['title']}]({s['url']})" if s.get("url") else s["title"]
-                st.markdown(f"- {title}")
-                if s.get("snippet"):
-                    st.caption(s["snippet"])
-    if r["hospitals"]:
-        st.subheader("근처 동물병원")
-        st.map(pd.DataFrame(r["hospitals"])[["lat", "lon"]])
-        for h in r["hospitals"]:
-            phone = f" · ☎ {h['phone']}" if h.get("phone") else ""
-            st.markdown(f"**{h['name']}** ({h['distance_km']}km){phone}  \n{h.get('address') or ''}")
+
+
+def show_sources(sources: list[dict]) -> None:
+    if not sources:
+        return
+    with st.expander(f"참고한 자료 {len(sources)}건"):
+        for s in sources:
+            st.markdown(f"- [{s['title']}]({s['url']})" if s.get("url") else f"- {s['title']}")
+            if s.get("snippet"):
+                st.caption(s["snippet"])
+
+
+def show_hospitals(hospitals: list[dict]) -> None:
+    if not hospitals:
+        return
+    st.subheader("근처 동물병원")
+    st.map(pd.DataFrame(hospitals)[["lat", "lon"]], size=40)
+    for i, h in enumerate(hospitals, 1):
+        phone = f" · [☎ {h['phone']}](tel:{h['phone']})" if h.get("phone") else ""
+        st.markdown(f"**{i}. {h['name']}** · {h['distance_km']}km{phone}")
+        if h.get("address"):
+            st.caption(h["address"])
+
+
+def show_result(r: dict) -> None:
+    icon, _, guide = LEVELS[r["level"]]
+    LEVEL_BOX[r["level"]](f"### {icon} 응급도: {r['level']}\n{guide}")
+    st.markdown(r["answer"].replace("\n", "  \n"))  # 줄바꿈 유지
+    show_reasons(r["reasons"], r.get("rule"))
+    show_sources(r["sources"])
+    show_hospitals(r["hospitals"])
     if r.get("notice"):
-        st.caption(r["notice"])
+        st.info(r["notice"], icon="📞")
     st.caption(r["disclaimer"])
 
 
-st.title("🐶 병원갈까")
-st.caption("강아지 증상을 적으면 지금 병원에 가야 하는지 판단을 도와 드립니다.")
-
-dogs = api("GET", "/dogs")
-page = st.sidebar.radio("메뉴", ["증상 상담", "증상 기록", "강아지 등록"])
-
-if page == "강아지 등록" or not dogs:
-    if not dogs:
-        st.info("먼저 강아지를 등록해 주세요.")
-    with st.form("dog"):
-        name = st.text_input("이름")
+def register_form(first: bool) -> None:
+    if first:
+        st.info("먼저 강아지를 등록해 주세요. 한 번만 등록하면 됩니다.")
+    else:
+        st.subheader("강아지 등록")
+    with st.form("dog", clear_on_submit=True):
+        name = st.text_input("이름 (필수)", max_chars=50)
         breed = st.text_input("견종")
         c1, c2 = st.columns(2)
         age = c1.number_input("나이(살)", 0.0, 30.0, 3.0, 0.5)
         weight = c2.number_input("체중(kg)", 0.1, 100.0, 5.0, 0.1)
         sex = c1.selectbox("성별", ["수컷", "암컷"])
-        neutered = c2.checkbox("중성화")
-        conditions = st.text_input("지병 (없으면 비워 두세요)")
-        if st.form_submit_button("등록") and name:
-            api("POST", "/dogs", json=dict(name=name, breed=breed or None, age_years=age,
-                                          weight_kg=weight, sex=sex, neutered=neutered,
-                                          conditions=conditions or None))
-            st.success(f"{name}을(를) 등록했습니다.")
-            st.rerun()
-    st.stop()
+        neutered = c2.checkbox("중성화를 했습니다")
+        conditions = st.text_input("지병 (없으면 비워 두세요)", max_chars=500)
+        submitted = st.form_submit_button("등록", type="primary")
+    if submitted:
+        if not name.strip():
+            st.error("이름을 입력해 주세요.")
+            return
+        new = api("POST", "/dogs", json=dict(
+            name=name.strip(), breed=breed.strip() or None, age_years=age, weight_kg=weight,
+            sex=sex, neutered=neutered, conditions=conditions.strip() or None))
+        st.session_state["dog_id"] = new["id"]
+        st.session_state["flash"] = f"{new['name']}을(를) 등록했습니다. 증상을 상담해 보세요."
+        st.session_state["page"] = "증상 상담"
+        st.rerun()
 
-dog = st.sidebar.selectbox("강아지", dogs, format_func=lambda d: d["name"])
 
-if page == "증상 상담":
+def consult_page(dog: dict) -> None:
     location = st.sidebar.text_input("내 위치 (병원 찾기용)", placeholder="예: 서울 강남구 역삼동")
-    if "history" not in st.session_state:
-        st.session_state.history = []
-    for msg in st.session_state.history:
+    histories = st.session_state.setdefault("histories", {})
+    history = histories.setdefault(dog["id"], [])
+    if not history:
+        st.caption(f"{dog['name']}의 증상을 아래 입력창에 적어 주세요. 위치를 적으면 근처 병원도 찾아 드립니다.")
+    for msg in history:
         with st.chat_message(msg["role"]):
-            show_result(msg["data"]) if msg["role"] == "assistant" else st.markdown(msg["data"])
+            if msg["role"] == "assistant":
+                show_result(msg["data"])
+            else:
+                st.markdown(msg["data"])
 
     if text := st.chat_input(f"{dog['name']}의 증상을 적어 주세요"):
-        st.session_state.history.append({"role": "user", "data": text})
+        history.append({"role": "user", "data": text})
         with st.chat_message("user"):
             st.markdown(text)
-        with st.chat_message("assistant"), st.spinner("상담 중입니다..."):
-            result = api("POST", "/consult",
-                         json={"dog_id": dog["id"], "message": text, "location": location or None})
+        with st.chat_message("assistant"):
+            try:
+                with st.spinner("상담 중입니다..."):
+                    result = call_api("POST", "/consult", json={
+                        "dog_id": dog["id"], "message": text, "location": location or None})
+            except ApiError as e:
+                st.error(f"상담하지 못했습니다.\n\n{e}", icon="😢")
+                return
             show_result(result)
-        st.session_state.history.append({"role": "assistant", "data": result})
+        history.append({"role": "assistant", "data": result})
 
-else:
+
+def records_page(dog: dict) -> None:
     st.subheader(f"{dog['name']}의 증상 기록")
-    st.caption("병원에 가면 이 화면을 수의사에게 보여 주세요.")
+    st.caption("병원에 가면 이 화면을 수의사에게 보여 주세요. 시간은 한국 시간입니다.")
     records = api("GET", f"/dogs/{dog['id']}/records")
     if not records:
-        st.info("아직 기록이 없습니다.")
-    for r in records:
-        icon, _ = LEVEL_STYLE[r["level"]]
-        when = pd.Timestamp(r["created_at"]).tz_convert("Asia/Seoul").strftime("%Y-%m-%d %H:%M")
-        with st.expander(f"{when} · {icon} {r['level']} · {', '.join(r['symptoms']) or r.get('rule') or '증상 미분류'}"):
+        st.info("아직 기록이 없습니다. '증상 상담'에서 상담하면 자동으로 쌓입니다.")
+        return
+    records = sorted(records, key=lambda r: to_kst(r["created_at"]), reverse=True)
+
+    counts = pd.Series([r["level"] for r in records]).value_counts()
+    cols = st.columns(3)
+    for col, level in zip(cols, LEVELS):
+        col.metric(f"{LEVELS[level][0]} {level}", f"{counts.get(level, 0)}건")
+
+    all_symptoms = sorted({s for r in records for s in r["symptoms"]})
+    f1, f2 = st.columns(2)
+    picked = f1.multiselect("증상으로 걸러 보기", all_symptoms, placeholder="전체")
+    levels = f2.multiselect("응급도", list(LEVELS), placeholder="전체")
+    shown = [r for r in records
+             if (not picked or set(picked) & set(r["symptoms"]))
+             and (not levels or r["level"] in levels)]
+    st.caption(f"{len(shown)}건 / 전체 {len(records)}건")
+    if not shown:
+        st.info("조건에 맞는 기록이 없습니다.")
+
+    current_day = None
+    for r in shown:
+        ts = to_kst(r["created_at"])
+        if ts.date() != current_day:
+            current_day = ts.date()
+            st.markdown(f"#### {ts.strftime('%Y년 %m월 %d일')}")
+        label = ", ".join(r["symptoms"]) or r.get("rule") or "증상 미분류"
+        with st.expander(f"{ts.strftime('%H:%M')} · {LEVELS[r['level']][0]} {r['level']} · {label}"):
+            st.markdown(f"{level_badge(r['level'])} " + " ".join(f":gray-badge[{s}]" for s in r["symptoms"]))
             st.markdown(f"**보호자 입력:** {r['message']}")
             st.markdown(r["answer"].replace("\n", "  \n"))
-            for reason in r["reasons"]:
-                st.markdown(f"- {reason}")
+            show_reasons(r["reasons"], r.get("rule"))
+            show_sources(r["sources"])
+            if r["hospitals"]:
+                st.caption("안내한 병원: " + ", ".join(h["name"] for h in r["hospitals"]))
+
+
+# ---------- 화면 ----------
+st.title("🐶 병원갈까")
+st.caption("강아지 증상을 적으면 지금 병원에 가야 하는지 판단을 도와 드립니다.")
+if flash := st.session_state.pop("flash", None):
+    st.success(flash)
+
+dogs = api("GET", "/dogs")
+if not dogs:
+    register_form(first=True)
+    st.stop()
+
+st.sidebar.radio("메뉴", ["증상 상담", "증상 기록", "강아지 등록"], key="page")
+ids = [d["id"] for d in dogs]
+if st.session_state.get("dog_id") not in ids:
+    st.session_state["dog_id"] = ids[0]
+dog_id = st.sidebar.selectbox("강아지", ids, key="dog_id",
+                              format_func=lambda i: next(d["name"] for d in dogs if d["id"] == i))
+dog = next(d for d in dogs if d["id"] == dog_id)
+st.sidebar.caption(" · ".join(filter(None, [
+    dog.get("breed"), f"{dog['age_years']:g}살" if dog.get("age_years") is not None else None,
+    f"{dog['weight_kg']:g}kg" if dog.get("weight_kg") else None])))
+
+page = st.session_state["page"]
+if page == "증상 상담":
+    consult_page(dog)
+elif page == "증상 기록":
+    records_page(dog)
+else:
+    register_form(first=False)
