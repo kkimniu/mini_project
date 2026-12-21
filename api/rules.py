@@ -32,7 +32,7 @@ class EmergencyRule:
 
 
 EMERGENCY_RULES: tuple[EmergencyRule, ...] = (
-    EmergencyRule("초콜릿 섭취", ("초콜릿", "초콜렛", "초코렛", "초코파이", "초코과자", "초코쿠키", "초코바", "코코아")),
+    EmergencyRule("초콜릿 섭취", ("초콜릿", "초콜렛", "초코렛", "초코파이", "초코과자", "초코쿠키", "코코아")),
     EmergencyRule("포도·건포도 섭취", ("포도", "건포도")),
     EmergencyRule("자일리톨 섭취", ("자일리톨", "무설탕껌")),
     EmergencyRule("양파·마늘 섭취", ("양파", "마늘")),

@@ -12,3 +12,6 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+
+# Claude Code 작업 폴더
+.claude/
