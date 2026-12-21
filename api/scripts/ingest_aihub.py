@@ -1,0 +1,86 @@
+"""AI Hub '반려견 성장 및 질병 관련 말뭉치'를 RAG용으로 DB에 넣습니다.
+
+사용법 (프로젝트 폴더에서):
+    python -m api.scripts.ingest_aihub api/data/aihub --limit 3000
+
+- AI Hub에서 승인받아 내려받은 JSON 파일이 있는 폴더를 넘깁니다.
+- 처음에는 데모 시나리오(구토, 이물·중독)에 관련된 자료만 넣습니다 (--keywords).
+- 파일 구조가 다르면 --question-keys / --answer-keys로 키 이름을 바꿉니다.
+"""
+
+import argparse
+import json
+from pathlib import Path
+
+from ..config import get_settings
+from ..db import PostgresRepository
+from ..rag import BGEM3Embedder
+
+SOURCE_NAME = "AI Hub 반려견 성장 및 질병 관련 말뭉치"
+SOURCE_URL = "https://www.aihub.or.kr/aihubdata/data/view.do?dataSetSn=71879"
+DEFAULT_KEYWORDS = "구토,토를,토했,토해,설사,이물,삼켰,중독,먹었"
+
+
+def iter_items(path: Path):
+    """JSON 파일 하나에서 대화 항목들을 꺼냅니다. 리스트나 {'data': [...]} 모두 받습니다."""
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    if isinstance(data, dict):
+        data = data.get("data") or data.get("items") or [data]
+    yield from (d for d in data if isinstance(d, dict))
+
+
+def pick(item: dict, keys: list[str]) -> str | None:
+    for k in keys:
+        v = item.get(k)
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    return None
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    p.add_argument("folder", type=Path)
+    p.add_argument("--limit", type=int, default=3000)
+    p.add_argument("--keywords", default=DEFAULT_KEYWORDS, help="쉼표로 구분. 빈 문자열이면 전부")
+    p.add_argument("--question-keys", default="input,instruction,question")
+    p.add_argument("--answer-keys", default="output,answer")
+    p.add_argument("--batch", type=int, default=32)
+    a = p.parse_args()
+
+    keywords = [k for k in a.keywords.split(",") if k]
+    q_keys, a_keys = a.question_keys.split(","), a.answer_keys.split(",")
+
+    pairs = []
+    for f in sorted(a.folder.rglob("*.json")):
+        for item in iter_items(f):
+            q, ans = pick(item, q_keys), pick(item, a_keys)
+            if not q or not ans:
+                continue
+            if keywords and not any(k in q for k in keywords):
+                continue
+            pairs.append((q, ans))
+            if len(pairs) >= a.limit:
+                break
+        if len(pairs) >= a.limit:
+            break
+    print(f"넣을 자료: {len(pairs)}건")
+    if not pairs:
+        print("자료가 없습니다. 폴더 경로와 --question-keys / --answer-keys를 확인해 주세요.")
+        return
+
+    st = get_settings()
+    repo = PostgresRepository(st.database_url)
+    repo.init_schema()
+    embedder = BGEM3Embedder(st.embedding_model)
+    for i in range(0, len(pairs), a.batch):
+        chunk = pairs[i:i + a.batch]
+        # 질문과 답을 함께 임베딩해야 증상 문장으로 검색이 잘 됩니다.
+        vectors = embedder.embed([f"질문: {q}\n답변: {ans}" for q, ans in chunk])
+        for (q, ans), v in zip(chunk, vectors):
+            repo.add_doc(q[:60], q, ans, SOURCE_NAME, SOURCE_URL, v)
+        print(f"{min(i + a.batch, len(pairs))}/{len(pairs)}")
+    print("완료")
+
+
+if __name__ == "__main__":
+    main()

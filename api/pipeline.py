@@ -1,0 +1,128 @@
+"""상담 한 건의 전체 흐름 (기획서 5번 플로우차트와 같은 순서)
+
+1. 응급 규칙 확인 → 걸리면 AI를 건너뛰고 '응급'
+2. 아니면 Claude 상담 (프로필·최근 기록 확인 → RAG 검색 → 응급도 판정)
+3. 반복 규칙 확인 (최근 3일 같은 증상 3번 → 한 단계 올림)
+4. 응급·주의면 근처 동물병원 찾기 (find_location → search_hospitals)
+5. 판정 이유와 출처를 붙여 기록 저장 (save_consultation)
+"""
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Callable
+
+from . import rules
+from .agent import AgentResult
+from .db import Repository
+from .hospitals import search_hospitals
+from .models import ConsultIn, ConsultOut, Dog, Record, Source
+from .rag import Embedder, search_vet_docs
+
+PROFILE_DAYS = 7
+NO_LOCATION_NOTICE = "위치를 입력하면 근처 동물병원을 찾아 드립니다."
+HOSPITAL_NOTICE = "영업시간 정보가 없습니다. 방문 전에 꼭 전화로 확인해 주세요."
+
+
+class DogNotFound(LookupError):
+    pass
+
+
+@dataclass
+class Services:
+    repo: Repository
+    embedder: Embedder
+    # (메시지, 도구 dict) -> AgentResult. 테스트에서는 가짜 함수로 바꿉니다.
+    agent: Callable[[str, dict], AgentResult]
+    find_location: Callable[[str], dict | None] | None = None
+    rag_top_k: int = 4
+    rag_min_score: float = 0.55
+
+
+def dog_summary(dog: Dog) -> str:
+    parts = [dog.name]
+    if dog.breed:
+        parts.append(dog.breed)
+    if dog.age_years is not None:
+        parts.append(f"{dog.age_years:g}살")
+    if dog.weight_kg is not None:
+        parts.append(f"{dog.weight_kg:g}kg")
+    if dog.conditions:
+        parts.append(f"지병: {dog.conditions}")
+    return ", ".join(parts)
+
+
+def get_pet_profile(repo: Repository, dog: Dog, now: datetime) -> dict:
+    recent = repo.records_since(dog.id, now - timedelta(days=PROFILE_DAYS))
+    return {
+        "profile": dog.model_dump(),
+        "recent_records": [
+            {"date": r.created_at.isoformat(timespec="minutes"), "message": r.message,
+             "symptoms": r.symptoms, "level": r.level}
+            for r in recent
+        ],
+    }
+
+
+def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> ConsultOut:
+    now = now or datetime.now(timezone.utc)
+    dog = s.repo.get_dog(req.dog_id)
+    if dog is None:
+        raise DogNotFound(req.dog_id)
+
+    symptoms = rules.extract_symptoms(req.message)
+    rule = rules.check_emergency(req.message)
+    sources: list[Source] = []
+
+    if rule:
+        # 1. 응급 규칙: AI를 거치지 않습니다.
+        level = "응급"
+        answer = rules.EMERGENCY_ADVICE
+        reasons = [f"응급 규칙: '{rule.name}'에 해당합니다.",
+                   "응급 규칙에 걸리면 AI 판단 없이 바로 병원을 안내합니다."]
+    else:
+        # 2. Claude 상담
+        tools = {
+            "get_pet_profile": lambda _input: get_pet_profile(s.repo, dog, now),
+            "search_vet_docs": lambda tool_input: search_vet_docs(
+                tool_input["query"], s.repo, s.embedder, s.rag_top_k, s.rag_min_score),
+        }
+        result = s.agent(req.message, tools)
+        level, answer, reasons = result.level, result.answer, list(result.reasons)
+        # 출처는 AI가 쓴 글이 아니라, 실제로 검색된 자료에서 코드가 붙입니다.
+        cited = [i for i in result.used_doc_ids if i in result.retrieved_docs]
+        for doc_id in cited or list(result.retrieved_docs):
+            d = result.retrieved_docs[doc_id]
+            sources.append(Source(title=d["title"], url=d.get("url"),
+                                  snippet=(d.get("answer") or "")[:120]))
+        if not result.retrieved_docs:
+            reasons.append("비슷한 상담 자료를 찾지 못해 일반 기준으로 안내했습니다.")
+
+    reasons.append(f"강아지 정보: {dog_summary(dog)}")
+
+    # 3. 반복 규칙
+    recent = s.repo.records_since(dog.id, now - rules.REPEAT_WINDOW)
+    level, repeat_reason = rules.apply_repeat_rule(
+        level, symptoms, [(r.created_at, r.symptoms) for r in recent], now)
+    if repeat_reason:
+        reasons.append(repeat_reason)
+
+    # 4. 근처 동물병원
+    hospitals, notice = [], None
+    if level in ("응급", "주의"):
+        if req.location and s.find_location:
+            place = s.find_location(req.location)
+            if place:
+                hospitals = search_hospitals(s.repo, place["lat"], place["lon"])
+                notice = HOSPITAL_NOTICE if hospitals else "반경 5km 안에서 동물병원을 찾지 못했습니다."
+            else:
+                notice = "입력한 위치를 찾지 못했습니다. 주소나 역 이름으로 다시 입력해 주세요."
+        else:
+            notice = NO_LOCATION_NOTICE
+
+    # 5. 기록 저장
+    saved = s.repo.save_record(Record(
+        dog_id=dog.id, created_at=now, message=req.message, symptoms=symptoms,
+        level=level, answer=answer, reasons=reasons, sources=sources,
+        hospitals=hospitals, rule=rule.name if rule else None,
+    ))
+    return ConsultOut(**saved.model_dump(), notice=notice)

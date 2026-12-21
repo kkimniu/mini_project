@@ -1,0 +1,14 @@
+# 비밀 정보
+.env
+
+# AI Hub 원본 데이터 (이용 약관상 저장소에 올리지 않습니다)
+api/data/*
+!api/data/README.md
+!api/data/emergency_rules_sources.md
+
+# 파이썬
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
