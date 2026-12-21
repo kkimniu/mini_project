@@ -1,0 +1,25 @@
+# AI 서버
+fastapi>=0.115
+uvicorn[standard]>=0.30
+anthropic>=2.23
+pydantic>=2.7
+python-dotenv>=1.0
+httpx>=0.27
+
+# 데이터베이스
+psycopg[binary]>=3.2
+pgvector>=0.3
+
+# RAG 임베딩 (BGE-M3)
+sentence-transformers>=3.0
+torch>=2.3
+
+# 동물병원 좌표 변환
+pyproj>=3.6
+
+# 화면
+streamlit>=1.38
+pandas>=2.2
+
+# 테스트
+pytest>=8.0

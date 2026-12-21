@@ -1,0 +1,223 @@
+"""데이터베이스 접근 코드입니다.
+
+- PostgresRepository: 실제 서비스용 (PostgreSQL + pgvector)
+- MemoryRepository: 테스트와 DB 없이 화면만 확인할 때 쓰는 메모리 저장소
+"""
+
+import json
+import math
+from datetime import datetime
+from pathlib import Path
+from typing import Protocol
+
+from .models import Dog, DogIn, Hospital, Record, Source
+
+SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+
+
+class VetDoc(dict):
+    """검색된 상담 자료 한 건: id, title, question, answer, source_name, source_url, score"""
+
+
+class Repository(Protocol):
+    def create_dog(self, dog: DogIn) -> Dog: ...
+    def list_dogs(self) -> list[Dog]: ...
+    def get_dog(self, dog_id: int) -> Dog | None: ...
+    def save_record(self, record: Record) -> Record: ...
+    def records_since(self, dog_id: int, since: datetime) -> list[Record]: ...
+    def list_records(self, dog_id: int, limit: int = 50) -> list[Record]: ...
+    def search_docs(self, embedding: list[float], k: int) -> list[VetDoc]: ...
+    def add_doc(self, title: str, question: str | None, answer: str,
+                source_name: str, source_url: str | None, embedding: list[float]) -> int: ...
+    def nearby_hospitals(self, lat: float, lon: float, radius_km: float, limit: int) -> list[Hospital]: ...
+    def add_hospital(self, name: str, address: str | None, phone: str | None,
+                     lat: float, lon: float) -> int: ...
+
+
+def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    return dot / (na * nb) if na and nb else 0.0
+
+
+class MemoryRepository:
+    def __init__(self) -> None:
+        self.dogs: dict[int, Dog] = {}
+        self.records: list[Record] = []
+        self.docs: list[tuple[VetDoc, list[float]]] = []
+        self.hospitals: list[dict] = []
+
+    def create_dog(self, dog: DogIn) -> Dog:
+        new = Dog(id=len(self.dogs) + 1, **dog.model_dump())
+        self.dogs[new.id] = new
+        return new
+
+    def list_dogs(self) -> list[Dog]:
+        return list(self.dogs.values())
+
+    def get_dog(self, dog_id: int) -> Dog | None:
+        return self.dogs.get(dog_id)
+
+    def save_record(self, record: Record) -> Record:
+        saved = record.model_copy(update={"id": len(self.records) + 1})
+        self.records.append(saved)
+        return saved
+
+    def records_since(self, dog_id: int, since: datetime) -> list[Record]:
+        return sorted(
+            (r for r in self.records if r.dog_id == dog_id and r.created_at >= since),
+            key=lambda r: r.created_at,
+        )
+
+    def list_records(self, dog_id: int, limit: int = 50) -> list[Record]:
+        mine = [r for r in self.records if r.dog_id == dog_id]
+        return sorted(mine, key=lambda r: r.created_at, reverse=True)[:limit]
+
+    def search_docs(self, embedding: list[float], k: int) -> list[VetDoc]:
+        scored = [VetDoc(doc, score=_cosine(embedding, emb)) for doc, emb in self.docs]
+        return sorted(scored, key=lambda d: d["score"], reverse=True)[:k]
+
+    def add_doc(self, title, question, answer, source_name, source_url, embedding) -> int:
+        doc_id = len(self.docs) + 1
+        self.docs.append((VetDoc(id=doc_id, title=title, question=question, answer=answer,
+                                 source_name=source_name, source_url=source_url), embedding))
+        return doc_id
+
+    def nearby_hospitals(self, lat, lon, radius_km, limit) -> list[Hospital]:
+        found = []
+        for h in self.hospitals:
+            d = haversine_km(lat, lon, h["lat"], h["lon"])
+            if d <= radius_km:
+                found.append(Hospital(distance_km=round(d, 2), **h))
+        return sorted(found, key=lambda h: h.distance_km)[:limit]
+
+    def add_hospital(self, name, address, phone, lat, lon) -> int:
+        self.hospitals.append(dict(name=name, address=address, phone=phone, lat=lat, lon=lon))
+        return len(self.hospitals)
+
+
+class PostgresRepository:
+    def __init__(self, database_url: str) -> None:
+        import psycopg
+        from pgvector.psycopg import register_vector
+        from psycopg.rows import dict_row
+
+        self.conn = psycopg.connect(database_url, autocommit=True, row_factory=dict_row)
+        self.conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+        register_vector(self.conn)
+
+    def init_schema(self) -> None:
+        self.conn.execute(SCHEMA_PATH.read_text(encoding="utf-8"))
+
+    # 강아지 프로필
+    def create_dog(self, dog: DogIn) -> Dog:
+        d = dog.model_dump()
+        row = self.conn.execute(
+            """INSERT INTO dogs (name, breed, age_years, weight_kg, sex, neutered, conditions)
+               VALUES (%(name)s, %(breed)s, %(age_years)s, %(weight_kg)s, %(sex)s,
+                       %(neutered)s, %(conditions)s) RETURNING id""",
+            d,
+        ).fetchone()
+        return Dog(id=row["id"], **d)
+
+    def _dog(self, row: dict) -> Dog:
+        return Dog(**{k: row[k] for k in Dog.model_fields})
+
+    def list_dogs(self) -> list[Dog]:
+        return [self._dog(r) for r in self.conn.execute("SELECT * FROM dogs ORDER BY id")]
+
+    def get_dog(self, dog_id: int) -> Dog | None:
+        row = self.conn.execute("SELECT * FROM dogs WHERE id = %s", (dog_id,)).fetchone()
+        return self._dog(row) if row else None
+
+    # 상담 이력
+    def save_record(self, record: Record) -> Record:
+        r = record.model_dump(mode="json")
+        row = self.conn.execute(
+            """INSERT INTO consultations
+                 (dog_id, created_at, message, symptoms, level, answer, reasons, sources, hospitals, rule)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+            (record.dog_id, record.created_at, record.message, record.symptoms, record.level,
+             record.answer, json.dumps(r["reasons"], ensure_ascii=False),
+             json.dumps(r["sources"], ensure_ascii=False),
+             json.dumps(r["hospitals"], ensure_ascii=False), record.rule),
+        ).fetchone()
+        return record.model_copy(update={"id": row["id"]})
+
+    def _record(self, row: dict) -> Record:
+        return Record(
+            id=row["id"], dog_id=row["dog_id"], created_at=row["created_at"],
+            message=row["message"], symptoms=list(row["symptoms"]), level=row["level"],
+            answer=row["answer"], reasons=row["reasons"],
+            sources=[Source(**s) for s in row["sources"]],
+            hospitals=[Hospital(**h) for h in row["hospitals"]], rule=row["rule"],
+        )
+
+    def records_since(self, dog_id: int, since: datetime) -> list[Record]:
+        rows = self.conn.execute(
+            "SELECT * FROM consultations WHERE dog_id = %s AND created_at >= %s ORDER BY created_at",
+            (dog_id, since),
+        )
+        return [self._record(r) for r in rows]
+
+    def list_records(self, dog_id: int, limit: int = 50) -> list[Record]:
+        rows = self.conn.execute(
+            "SELECT * FROM consultations WHERE dog_id = %s ORDER BY created_at DESC LIMIT %s",
+            (dog_id, limit),
+        )
+        return [self._record(r) for r in rows]
+
+    # RAG 자료
+    def search_docs(self, embedding: list[float], k: int) -> list[VetDoc]:
+        import numpy as np
+
+        rows = self.conn.execute(
+            """SELECT id, title, question, answer, source_name, source_url,
+                      1 - (embedding <=> %s) AS score
+               FROM vet_docs ORDER BY embedding <=> %s LIMIT %s""",
+            (np.array(embedding), np.array(embedding), k),
+        )
+        return [VetDoc(r) for r in rows]
+
+    def add_doc(self, title, question, answer, source_name, source_url, embedding) -> int:
+        import numpy as np
+
+        row = self.conn.execute(
+            """INSERT INTO vet_docs (title, question, answer, source_name, source_url, embedding)
+               VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
+            (title, question, answer, source_name, source_url, np.array(embedding)),
+        ).fetchone()
+        return row["id"]
+
+    # 동물병원
+    def nearby_hospitals(self, lat, lon, radius_km, limit) -> list[Hospital]:
+        # 위도 1도 ≈ 111km. 사각형으로 먼저 좁힌 뒤 정확한 거리로 정렬합니다.
+        dlat = radius_km / 111.0
+        dlon = radius_km / (111.0 * max(math.cos(math.radians(lat)), 0.01))
+        rows = self.conn.execute(
+            """SELECT name, address, phone, lat, lon FROM hospitals
+               WHERE lat BETWEEN %s AND %s AND lon BETWEEN %s AND %s""",
+            (lat - dlat, lat + dlat, lon - dlon, lon + dlon),
+        )
+        found = []
+        for r in rows:
+            d = haversine_km(lat, lon, r["lat"], r["lon"])
+            if d <= radius_km:
+                found.append(Hospital(distance_km=round(d, 2), **r))
+        return sorted(found, key=lambda h: h.distance_km)[:limit]
+
+    def add_hospital(self, name, address, phone, lat, lon) -> int:
+        row = self.conn.execute(
+            "INSERT INTO hospitals (name, address, phone, lat, lon) VALUES (%s, %s, %s, %s, %s) RETURNING id",
+            (name, address, phone, lat, lon),
+        ).fetchone()
+        return row["id"]

@@ -1,0 +1,54 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from api.models import ConsultIn
+from api.pipeline import DogNotFound, consult
+
+NOW = datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
+
+
+def test_emergency_skips_ai_and_finds_hospitals(services):
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="강남역"), services, NOW)
+    assert out.level == "응급"
+    assert out.rule == "초콜릿 섭취"
+    assert services.agent.calls == []  # AI를 부르지 않음
+    assert [h.name for h in out.hospitals] == ["가까운동물병원"]
+    assert any("강아지 정보: 콩이, 말티즈, 3살, 3.2kg" == r for r in out.reasons)
+    assert "방문 전에 꼭 전화" in out.notice
+
+
+def test_normal_consult_uses_ai_and_code_attached_sources(services):
+    out = consult(ConsultIn(dog_id=1, message="노란 토를 했어요"), services, NOW)
+    assert out.level == "관찰"
+    assert services.agent.calls == ["노란 토를 했어요"]
+    assert out.sources and out.sources[0].url == "https://example.org/aihub"
+    assert out.hospitals == []  # 관찰이면 병원 검색 안 함
+    assert out.symptoms == ["구토"]
+
+
+def test_third_vomit_in_three_days_raises_level(services):
+    for days in (2, 1):
+        consult(ConsultIn(dog_id=1, message="토를 했어요"), services, NOW - timedelta(days=days))
+    out = consult(ConsultIn(dog_id=1, message="또 토했어요"), services, NOW)
+    assert out.level == "주의"
+    assert any("최근 3일 동안 구토 3번" in r for r in out.reasons)
+    assert out.notice == "위치를 입력하면 근처 동물병원을 찾아 드립니다."
+
+
+def test_records_are_saved(services, repo):
+    consult(ConsultIn(dog_id=1, message="기침을 해요"), services, NOW)
+    [rec] = repo.list_records(1)
+    assert rec.symptoms == ["기침"] and rec.id == 1
+
+
+def test_unknown_dog(services):
+    with pytest.raises(DogNotFound):
+        consult(ConsultIn(dog_id=99, message="토해요"), services, NOW)
+
+
+def test_no_docs_found_adds_reason(services):
+    services.rag_min_score = 0.999
+    out = consult(ConsultIn(dog_id=1, message="피부를 긁어요"), services, NOW)
+    assert out.sources == []
+    assert any("찾지 못해" in r for r in out.reasons)

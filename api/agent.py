@@ -1,0 +1,159 @@
+"""Claude API tool use로 증상을 상담합니다.
+
+Claude가 스스로 부르는 도구는 두 개입니다.
+- get_pet_profile: 강아지 프로필과 최근 7일 기록
+- search_vet_docs: RAG로 수의사 상담 자료 검색
+
+나머지 도구(find_location, search_hospitals, save_consultation)는
+빠뜨리면 안 되는 단계라서 판정 뒤에 코드가 항상 실행합니다. (pipeline.py)
+"""
+
+import json
+from dataclasses import dataclass, field
+from typing import Callable
+
+SYSTEM_PROMPT = """당신은 '병원갈까'의 반려견 건강 상담 도우미입니다.
+보호자가 적은 강아지 증상을 보고, 지금 병원에 가야 하는지 판단을 돕습니다.
+
+순서
+1. get_pet_profile로 강아지 정보와 최근 7일 기록을 확인합니다.
+2. search_vet_docs로 비슷한 수의사 상담 자료를 찾습니다.
+3. 응급도를 '응급', '주의', '관찰' 중 하나로 정합니다.
+   - 응급: 지금 바로 병원에 가야 함
+   - 주의: 오늘이나 내일 안에 진료를 권함
+   - 관찰: 집에서 지켜보되, 나빠지면 병원에 감
+
+지킬 것
+- 진단하지 않습니다. 병명을 단정하지 말고 "~일 수 있습니다"로 씁니다.
+- 약 이름이나 용량은 절대 말하지 않습니다.
+- 답변은 찾은 자료에 근거합니다. 자료를 찾지 못했으면 그렇다고 말하고,
+  판단이 어려우니 동물병원에 문의하라고 안내합니다.
+- 나이, 체중, 지병처럼 강아지 정보 때문에 판단이 달라지면 그 점을 이유에 적습니다.
+- 애매하면 더 안전한 쪽(높은 응급도)을 고릅니다.
+- 존댓말(합니다체)로, 짧은 문장으로 씁니다. 집에서 확인할 것을 2~4개 알려 줍니다.
+
+마지막 답은 정해진 JSON 형식으로만 씁니다.
+reasons에는 판정 이유를 짧은 문장으로 2~4개 적습니다.
+used_doc_ids에는 실제로 근거로 쓴 자료의 doc_id만 적습니다."""
+
+TOOLS = [
+    {
+        "name": "get_pet_profile",
+        "description": "상담 중인 강아지의 프로필(이름, 견종, 나이, 체중, 성별, 중성화, 지병)과 "
+                       "최근 7일 동안의 증상 기록을 가져옵니다.",
+        "strict": True,
+        "input_schema": {"type": "object", "properties": {}, "required": [],
+                         "additionalProperties": False},
+    },
+    {
+        "name": "search_vet_docs",
+        "description": "AI Hub 반려견 상담 말뭉치(보호자 질문과 수의사 답변)에서 증상과 비슷한 "
+                       "자료를 찾습니다. 비슷한 자료가 없으면 found가 false입니다.",
+        "strict": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "검색할 증상 문장. 예: '강아지가 노란 토를 해요'"}
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+]
+
+OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "level": {"type": "string", "enum": ["응급", "주의", "관찰"]},
+        "answer": {"type": "string"},
+        "reasons": {"type": "array", "items": {"type": "string"}},
+        "used_doc_ids": {"type": "array", "items": {"type": "integer"}},
+    },
+    "required": ["level", "answer", "reasons", "used_doc_ids"],
+    "additionalProperties": False,
+}
+
+MAX_TURNS = 6
+
+
+class AgentError(RuntimeError):
+    pass
+
+
+@dataclass
+class AgentResult:
+    level: str
+    answer: str
+    reasons: list[str]
+    used_doc_ids: list[int]
+    retrieved_docs: dict[int, dict] = field(default_factory=dict)
+
+
+ToolFn = Callable[[dict], dict]
+
+
+def run_agent(client, model: str, message: str, tools: dict[str, ToolFn]) -> AgentResult:
+    """도구 호출이 끝날 때까지 Claude와 주고받습니다 (manual tool-use loop)."""
+    messages: list[dict] = [{"role": "user", "content": message}]
+    retrieved: dict[int, dict] = {}
+
+    for _ in range(MAX_TURNS):
+        response = client.beta.messages.create(
+            model=model,
+            max_tokens=16000,
+            system=SYSTEM_PROMPT,
+            tools=TOOLS,
+            messages=messages,
+            thinking={"type": "adaptive"},
+            output_config={
+                "effort": "medium",
+                "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA},
+            },
+            # 안전 분류기가 요청을 거절하면 서버가 다른 모델로 이어서 답하게 합니다.
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+        )
+
+        if response.stop_reason == "refusal":
+            raise AgentError("AI가 이 요청에 답하지 않았습니다.")
+        if response.stop_reason == "max_tokens":
+            raise AgentError("답변이 너무 길어 중간에 끊겼습니다.")
+
+        # thinking 블록까지 그대로 다시 보내야 하므로 content 전체를 붙입니다.
+        messages.append({"role": "assistant", "content": response.content})
+
+        if response.stop_reason == "tool_use":
+            results = []
+            for block in response.content:
+                if block.type != "tool_use":
+                    continue
+                fn = tools.get(block.name)
+                if fn is None:
+                    results.append({"type": "tool_result", "tool_use_id": block.id,
+                                    "content": f"알 수 없는 도구: {block.name}", "is_error": True})
+                    continue
+                try:
+                    out = fn(block.input)
+                except Exception as e:  # 도구 실패는 Claude에게 알리고 계속합니다.
+                    results.append({"type": "tool_result", "tool_use_id": block.id,
+                                    "content": f"도구 오류: {e}", "is_error": True})
+                    continue
+                if block.name == "search_vet_docs":
+                    for d in out.get("docs", []):
+                        retrieved[d["doc_id"]] = d
+                results.append({"type": "tool_result", "tool_use_id": block.id,
+                                "content": json.dumps(out, ensure_ascii=False, default=str)})
+            # 여러 도구 결과는 한 메시지에 모아 보냅니다.
+            messages.append({"role": "user", "content": results})
+            continue
+
+        text = next((b.text for b in response.content if b.type == "text"), None)
+        if text is None:
+            raise AgentError("AI 답변이 비어 있습니다.")
+        data = json.loads(text)
+        return AgentResult(
+            level=data["level"], answer=data["answer"], reasons=data["reasons"],
+            used_doc_ids=data["used_doc_ids"], retrieved_docs=retrieved,
+        )
+
+    raise AgentError("도구 호출이 너무 많아 상담을 멈췄습니다.")
