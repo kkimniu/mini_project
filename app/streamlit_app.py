@@ -98,7 +98,9 @@ def show_hospitals(hospitals: list[dict]) -> None:
     st.subheader("근처 동물병원")
     st.map(pd.DataFrame(hospitals)[["lat", "lon"]], size=40)
     for i, h in enumerate(hospitals, 1):
-        phone = f" · [☎ {h['phone']}](tel:{h['phone']})" if h.get("phone") else ""
+        p = h.get("phone")
+        # 지역번호가 없는 번호는 눌러서 걸면 다른 곳으로 갈 수 있어 글자로만 보여 줍니다.
+        phone = "" if not p else (f" · ☎ {p}" if not p.startswith("0") else f" · [☎ {p}](tel:{p})")
         st.markdown(f"**{i}. {h['name']}** · {h['distance_km']}km{phone}")
         if h.get("address"):
             st.caption(h["address"])
