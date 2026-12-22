@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 Level = Literal["응급", "주의", "관찰"]
 
@@ -15,6 +15,11 @@ DISCLAIMER = (
 
 class DogIn(BaseModel):
     name: str = Field(min_length=1, max_length=50)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _strip_name(cls, v):
+        return v.strip() if isinstance(v, str) else v
     breed: str | None = None
     age_years: float | None = Field(default=None, ge=0, le=30)
     weight_kg: float | None = Field(default=None, gt=0, le=100)
@@ -33,6 +38,17 @@ class ConsultIn(BaseModel):
     location: str | None = Field(
         default=None, max_length=200, description="병원 검색용 주소나 동네 이름"
     )
+
+    @field_validator("message", "location", mode="before")
+    @classmethod
+    def _strip(cls, v):
+        """앞뒤 공백을 지웁니다. 공백뿐인 위치는 위치가 없는 것으로 봅니다."""
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator("location")
+    @classmethod
+    def _empty_location(cls, v):
+        return v or None
 
 
 class Source(BaseModel):

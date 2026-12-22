@@ -105,7 +105,7 @@ def show_hospitals(hospitals: list[dict]) -> None:
     for i, h in enumerate(hospitals, 1):
         p = h.get("phone")
         # 지역번호가 없는 번호는 눌러서 걸면 다른 곳으로 갈 수 있어 글자로만 보여 줍니다.
-        phone = "" if not p else (f" · ☎ {p}" if not p.startswith("0") else f" · [☎ {p}](tel:{p})")
+        phone = "" if not p else (f" · ☎ {p}" if "지역번호 없음" in p else f" · [☎ {p}](tel:{p})")
         st.markdown(f"**{i}. {h['name']}** · {h['distance_km']}km{phone}")
         if h.get("address"):
             st.caption(h["address"])
@@ -114,14 +114,16 @@ def show_hospitals(hospitals: list[dict]) -> None:
 def show_result(r: dict) -> None:
     icon, _, guide = LEVELS[r["level"]]
     LEVEL_BOX[r["level"]](f"### {icon} 응급도: {r['level']}\n{guide}")
-    if r["level"] == "응급":  # 응급이면 병원 목록을 안내보다 먼저 보여 줍니다.
+    if r["level"] == "응급":  # 응급이면 병원 목록과 위치 안내를 다른 안내보다 먼저 보여 줍니다.
         show_hospitals(r["hospitals"])
+        if r.get("notice"):
+            st.info(r["notice"], icon="📞")
     st.markdown(md(r["answer"]).replace("\n", "  \n"))  # 줄바꿈 유지
     show_reasons(r["reasons"], r.get("rule"))
     show_sources(r["sources"])
     if r["level"] != "응급":
         show_hospitals(r["hospitals"])
-    if r.get("notice"):
+    if r.get("notice") and r["level"] != "응급":
         st.info(r["notice"], icon="📞")
     st.caption(r["disclaimer"])
 
@@ -155,7 +157,7 @@ def register_form(first: bool) -> None:
 
 
 def consult_page(dog: dict) -> None:
-    location = st.sidebar.text_input("내 위치 (병원 찾기용)", placeholder="예: 서울 강남구 역삼동")
+    location = st.sidebar.text_input("내 위치 (병원 찾기용)", placeholder="예: 서울 강남구 역삼동", max_chars=200)
     histories = st.session_state.setdefault("histories", {})
     history = histories.setdefault(dog["id"], [])
     if not history:
@@ -167,7 +169,8 @@ def consult_page(dog: dict) -> None:
             else:
                 st.markdown(md(msg["data"]))
 
-    if text := st.chat_input(f"{dog['name']}의 증상을 적어 주세요"):
+    text = st.chat_input(f"{dog['name']}의 증상을 적어 주세요", max_chars=2000)
+    if text and text.strip():
         history.append({"role": "user", "data": text})
         with st.chat_message("user"):
             st.markdown(md(text))

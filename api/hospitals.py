@@ -56,6 +56,8 @@ def format_phone(phone: str | None) -> str | None:
         return f"02-{digits[2:-4]}-{digits[-4:]}"
     if digits.startswith("0") and len(digits) in (10, 11):
         return f"{digits[:3]}-{digits[3:-4]}-{digits[-4:]}"
+    if digits[:2] in ("15", "16", "18") and len(digits) == 8:  # 1577-0000 같은 전국 대표번호
+        return f"{digits[:4]}-{digits[4:]}"
     if not digits.startswith("0") and len(digits) in (7, 8):
         return f"{digits[:-4]}-{digits[-4:]} (지역번호 없음)"
     return phone

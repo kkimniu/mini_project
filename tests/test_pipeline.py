@@ -64,3 +64,21 @@ def test_no_docs_found_adds_reason(services):
     out = consult(ConsultIn(dog_id=1, message="피부를 긁어요"), services, NOW)
     assert out.sources == []
     assert any("찾지 못해" in r for r in out.reasons)
+
+
+def test_blank_location_means_no_location(services):
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="   "), services, NOW)
+    assert out.hospitals == [] and out.notice == "위치를 입력하면 근처 동물병원을 찾아 드립니다."
+
+
+def test_sources_only_from_docs_ai_cited(services):
+    real = services.agent
+
+    def agent_citing_nothing(message, tools):
+        r = real(message, tools)
+        r.used_doc_ids = []
+        return r
+
+    services.agent = agent_citing_nothing
+    out = consult(ConsultIn(dog_id=1, message="노란 토를 했어요"), services, NOW)
+    assert out.sources == []
