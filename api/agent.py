@@ -40,7 +40,9 @@ SYSTEM_PROMPT = """당신은 '병원갈까'의 반려견 건강 상담 도우미
 reasons에는 판정 이유를 짧은 문장으로 2~4개 적습니다.
 - 이유는 고른 응급도 하나와 맞게 씁니다. 다른 응급도와 비교하거나 "낮추지 않았다"처럼 쓰지 않습니다.
 - 자료를 찾지 못했다는 내용은 answer에만 쓰고 reasons에는 쓰지 않습니다. (프로그램이 따로 붙입니다)
-used_doc_ids에는 실제로 근거로 쓴 자료의 doc_id만 적습니다."""
+used_doc_ids에는 실제로 근거로 쓴 자료의 doc_id만 적습니다.
+related는 이 강아지의 건강·증상에 대한 질문이면 true, 날씨처럼 관계없는 질문이나
+고양이처럼 다른 동물에 대한 질문이면 false로 적습니다. (false면 증상 기록에 남기지 않습니다)"""
 
 TOOLS = [
     {
@@ -74,8 +76,9 @@ OUTPUT_SCHEMA = {
         "answer": {"type": "string"},
         "reasons": {"type": "array", "items": {"type": "string"}},
         "used_doc_ids": {"type": "array", "items": {"type": "integer"}},
+        "related": {"type": "boolean"},
     },
-    "required": ["level", "answer", "reasons", "used_doc_ids"],
+    "required": ["level", "answer", "reasons", "used_doc_ids", "related"],
     "additionalProperties": False,
 }
 
@@ -121,6 +124,7 @@ class AgentResult:
     reasons: list[str]
     used_doc_ids: list[int]
     retrieved_docs: dict[int, dict] = field(default_factory=dict)
+    related: bool = True  # False면 강아지 증상과 관계없는 질문
 
 
 ToolFn = Callable[[dict], dict]
@@ -189,6 +193,7 @@ def run_agent(client, model: str, message: str, tools: dict[str, ToolFn]) -> Age
             return AgentResult(
                 level=data["level"], answer=data["answer"], reasons=data["reasons"],
                 used_doc_ids=data["used_doc_ids"], retrieved_docs=retrieved,
+                related=data.get("related", True),
             )
         except (json.JSONDecodeError, KeyError, TypeError) as e:
             raise AgentError("AI 답변의 형식이 올바르지 않습니다. 다시 시도해 주세요.") from e

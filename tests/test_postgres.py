@@ -121,3 +121,15 @@ def test_consult_repeat_rule_with_real_db(repo):
     assert [h.name for h in out.hospitals] == ["가까운동물병원"]
     assert len(repo.list_records(1)) == 3
     assert repo.list_records(1)[0].level == "주의"
+
+
+def test_reconnects_after_connection_is_killed(repo):
+    """DB를 다시 켠 것처럼 서버 쪽에서 연결을 끊어도, 다음 요청에서 새로 연결합니다."""
+    import psycopg
+
+    repo.create_dog(DogIn(name="콩이"))
+    pid = repo.conn.info.backend_pid
+    with psycopg.connect(URL, autocommit=True) as admin:
+        admin.execute("SELECT pg_terminate_backend(%s)", (pid,))
+    assert [d.name for d in repo.list_dogs()] == ["콩이"]
+    assert repo.conn.info.backend_pid != pid

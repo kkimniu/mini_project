@@ -1,5 +1,6 @@
 """RAG: 보호자 질문과 비슷한 AI Hub 반려견 상담 자료를 찾습니다."""
 
+import threading
 from typing import Protocol
 
 from .db import Repository
@@ -18,8 +19,13 @@ class BGEM3Embedder:
     def __init__(self, model_name: str = "BAAI/bge-m3") -> None:
         self.model_name = model_name
         self._model = None
+        self._lock = threading.Lock()  # 미리 불러오기와 첫 상담이 겹쳐도 한 번만 불러옵니다 (GPU 메모리 보호)
 
     def _load(self):
+        with self._lock:
+            return self._load_once()
+
+    def _load_once(self):
         if self._model is None:
             import torch
             from sentence_transformers import SentenceTransformer

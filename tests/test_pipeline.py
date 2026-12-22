@@ -64,3 +64,69 @@ def test_no_docs_found_adds_reason(services):
     out = consult(ConsultIn(dog_id=1, message="피부를 긁어요"), services, NOW)
     assert out.sources == []
     assert any("찾지 못해" in r for r in out.reasons)
+
+
+def test_blank_location_means_no_location(services):
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="   "), services, NOW)
+    assert out.hospitals == [] and out.notice == "위치를 입력하면 근처 동물병원을 찾아 드립니다."
+
+
+def test_sources_only_from_docs_ai_cited(services):
+    real = services.agent
+
+    def agent_citing_nothing(message, tools):
+        r = real(message, tools)
+        r.used_doc_ids = []
+        return r
+
+    services.agent = agent_citing_nothing
+    out = consult(ConsultIn(dog_id=1, message="노란 토를 했어요"), services, NOW)
+    assert out.sources == []
+
+
+def test_unrelated_question_is_not_saved(services, repo):
+    real = services.agent
+
+    def agent_unrelated(message, tools):
+        r = real(message, tools)
+        r.related = False
+        return r
+
+    services.agent = agent_unrelated
+    out = consult(ConsultIn(dog_id=1, message="오늘 날씨 어때요?"), services, NOW)
+    assert out.id is None and repo.list_records(1) == []
+    assert "기록에 남기지 않았습니다" in out.reasons[-1]
+
+
+def test_unrelated_vomit_question_skips_repeat_rule(services, repo):
+    for i in (2, 1):
+        consult(ConsultIn(dog_id=1, message="노란 토를 했어요"), services, NOW - timedelta(days=i))
+    real = services.agent
+
+    def agent_unrelated(message, tools):
+        r = real(message, tools)
+        r.related = False
+        return r
+
+    services.agent = agent_unrelated
+    out = consult(ConsultIn(dog_id=1, message="고양이가 토했어요"), services, NOW)
+    assert out.level == "관찰"  # 강아지 구토 2번과 합쳐 세지 않음
+
+
+def test_location_label_is_returned(services):
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="강남역"), services, NOW)
+    assert out.location_label == "강남역"
+
+
+def test_far_hospitals_when_none_within_5km(services):
+    # '가까운동물병원'에서 북쪽으로 약 17km 떨어진 곳
+    services.find_location = lambda q: {"lat": 37.65, "lon": 127.036, "label": q}
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="시골"), services, NOW)
+    assert [h.name for h in out.hospitals] == ["가까운동물병원"]
+    assert "5km 안에는 동물병원이 없어" in out.notice and "16.68km" in out.notice
+
+
+def test_no_hospital_within_30km(services):
+    services.find_location = lambda q: {"lat": 33.5, "lon": 126.5, "label": q}  # 제주
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="섬"), services, NOW)
+    assert out.hospitals == [] and "30km 안에서 동물병원을 찾지 못했습니다" in out.notice

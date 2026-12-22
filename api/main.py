@@ -4,9 +4,11 @@
 """
 
 import logging
+import threading
+from contextlib import asynccontextmanager
 from functools import lru_cache
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
 
 from .agent import AgentError, run_agent
 from .config import get_settings
@@ -17,11 +19,45 @@ from .pipeline import DogNotFound, Services, consult
 from .rag import BGEM3Embedder
 
 log = logging.getLogger("hospital_galkka")
-app = FastAPI(title="병원갈까 API", version="0.1.0")
+
+
+def warm_up() -> None:
+    """서버가 켜질 때 DB 연결과 임베딩 모델을 미리 준비해, 첫 상담이 느려지지 않게 합니다."""
+    try:
+        get_services().embedder.embed(["준비"])
+        log.info("임베딩 모델을 미리 불러왔습니다.")
+    except Exception:  # 미리 불러오기에 실패해도 서버는 켜 둡니다. 첫 상담 때 다시 시도합니다.
+        log.exception("미리 불러오기에 실패했습니다.")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # 모델을 불러오는 15초쯤 동안에도 서버가 응답하도록 따로 실행합니다.
+    threading.Thread(target=warm_up, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="병원갈까 API", version="0.1.0", lifespan=lifespan)
+
+
+_services_lock = threading.Lock()
+
+
+def get_services() -> Services:
+    # 미리 불러오기와 첫 요청이 동시에 와도 한 번만 만듭니다 (모델을 두 번 올리면 GPU 메모리가 모자랍니다).
+    with _services_lock:
+        return _build_services()
+
+
+def _clear_services() -> None:
+    _build_services.cache_clear()
+
+
+get_services.cache_clear = _clear_services  # 테스트에서 설정을 바꿔 다시 만들 때 씁니다.
 
 
 @lru_cache
-def get_services() -> Services:
+def _build_services() -> Services:
     st = get_settings()
     if st.database_url:
         repo = PostgresRepository(st.database_url)
@@ -79,8 +115,9 @@ def get_dog(dog_id: int, s: Services = Depends(get_services)) -> Dog:
 
 
 @app.get("/dogs/{dog_id}/records", response_model=list[Record])
-def list_records(dog_id: int, s: Services = Depends(get_services)) -> list[Record]:
-    return s.repo.list_records(dog_id)
+def list_records(dog_id: int, limit: int = Query(50, ge=1, le=1000),
+                 s: Services = Depends(get_services)) -> list[Record]:
+    return s.repo.list_records(dog_id, limit)
 
 
 @app.post("/consult", response_model=ConsultOut)
