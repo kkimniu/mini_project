@@ -154,3 +154,35 @@ def test_wider_patterns_do_not_catch_everyday_sentences():
     for text in ["소변을 못 가려요", "오줌을 못 참아요", "차를 치웠어요", "목에 목걸이를 걸었어요",
                  "술래잡기하다 넘어졌어요", "노란 거품을 토했어요", "벌써 토했어요", "숨이 가빠요"]:
         assert rules.check_emergency(text) is None, text
+
+
+def test_negated_or_hypothetical_emergency_goes_to_ai():
+    for t in ["초콜릿은 안 먹었어요", "경련은 안 했어요", "경련 없어요", "경련은 하지 않았어요",
+              "경련하진 않았어요", "초콜릿 먹진 않았어요", "포도를 먹지는 않았어요",
+              "피를 토하진 않았어요", "의식이 없진 않아요", "숨을 못쉬진 않아요",
+              "혹시 초콜릿 먹으면 위험한가요?", "양파 먹으면 안 되죠?", "경련하면 어떻게 해요?",
+              "포도 줘도 돼요?", "혈변은 없어요"]:
+        assert rules.check_emergency(t) is None, t
+
+
+def test_real_emergency_still_caught_next_to_negation():
+    for t, name in [("숨을 안 쉬어요", "호흡 곤란"), ("의식이 없어요", "의식 저하"),
+                    ("초콜릿 먹었는데 토는 안 해요", "초콜릿 섭취"),
+                    ("초콜릿을 먹었으면 어떡해요", "초콜릿 섭취"),
+                    ("어제는 경련했는데 오늘은 괜찮아요", "경련·발작"),
+                    ("포도는 안 먹었는데 초콜릿을 먹었어요", "초콜릿 섭취"),
+                    ("경련은 없었는데 방금 또 경련했어요", "경련·발작")]:
+        rule = rules.check_emergency(t)
+        assert rule is not None and rule.name == name, t
+
+
+def test_vomit_with_particles():
+    for t in ["토만 했어요", "토도 했어요", "설사는 없고 토만 했어요", "토는 했어요"]:
+        assert "구토" in rules.extract_symptoms(t), t
+    assert "구토" not in rules.extract_symptoms("토도 안 했어요")
+
+
+def test_more_negated_symptoms():
+    for t in ["토하진 않았어요", "안 토해요", "피는 안 토했어요"]:
+        assert "구토" not in rules.extract_symptoms(t), t
+    assert "경련" not in rules.extract_symptoms("경련하진 않았어요")

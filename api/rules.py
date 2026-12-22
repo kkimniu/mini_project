@@ -70,7 +70,7 @@ EMERGENCY_IGNORE: tuple[str, ...] = ("처방약", "처방받은약", "포도당"
 
 # 구토의 '토'는 한 글자라 글자 포함 검사로는 '토마토', '토요일'도 잡습니다.
 # 그래서 '토' 앞이 한글이 아니거나 조사일 때만 구토로 봅니다.
-_VOMIT_RE = re.compile(r"(?:(?<![가-힣])|(?<=[을를이가은는도만또번]))토\s*(?:했|해|를|가|함|하|한|할)")
+_VOMIT_RE = re.compile(r"(?:(?<![가-힣])|(?<=[을를이가은는도만또번]))토\s*(?:[만도는]\s*)?(?:했|해|를|가|함|하|한|할)")
 
 SYMPTOM_KEYWORDS: dict[str, tuple[str, ...]] = {
     "구토": ("구토", "토사물", "노란토", "누런토", "하얀토", "흰토", "거품토", "갈색토", "초록토", "게워", "게우"),
@@ -95,9 +95,20 @@ SYMPTOM_KEYWORDS: dict[str, tuple[str, ...]] = {
 _NEG_RE = re.compile(
     r"^(?:[은는이가을를도만]?\s*(?:안\s*(?:하|해|했|함|한)|없)"
     r"|[은는이가을를도만]?\s*하지[은는도]?\s*않"
-    r"|\S*?지[은는도]?\s*않)"
+    r"|\S*?(?:지|진|질)[은는도]?\s*않)"
 )
 _SKIP_CHARS = re.compile(r"[\s\.,!?~·]")
+
+
+# 응급 키워드 바로 뒤(띄어쓰기를 지운 글)가 부정이거나 가정하는 질문이면 응급 규칙을 건너뛰고 AI에게 맡깁니다.
+# 예: '초콜릿은 안 먹었어요', '경련 없어요', '경련하진 않았어요', '초콜릿 먹으면 위험해요?', '포도 줘도 돼요?'
+# '먹었으면'처럼 이미 일어난 일은 건너뛰지 않습니다.
+_EMERGENCY_SKIP_RE = re.compile(
+    r"^(?:은|는|이|가|을|를|도|만)?"
+    r"(?:안[가-힣]|없|[가-힣]{0,3}?(?:지|진|질)(?:은|는|도)?않"
+    r"|(?:먹이|먹|마시|핥|씹|삼키|하|주)?으?면"
+    r"|(?:먹어|먹여|줘|주어|마셔|핥아|해)?도(?:되|돼))"
+)
 
 
 def _negated(rest: str) -> bool:
@@ -119,8 +130,8 @@ _NAME_PARTICLES = ("이가", "이는", "한테", "에게", "랑", "가", "는", 
 def check_emergency(text: str, dog_name: str | None = None) -> EmergencyRule | None:
     """응급 키워드가 있으면 그 규칙을, 없으면 None을 돌려줍니다.
 
-    '안 먹었어요' 같은 부정문도 응급으로 잡을 수 있습니다.
-    놓치는 것보다 한 번 더 병원을 권하는 쪽이 안전하다고 보고 그대로 둡니다.
+    키워드 바로 뒤가 '안 먹었어요' 같은 부정이나 '먹으면 위험해요?' 같은 가정이면 건너뜁니다.
+    이런 글은 AI가 판단합니다. 같은 키워드가 한 번이라도 그냥 나오면 응급입니다.
     """
     norm = _normalize(text)
     if dog_name and (name := _normalize(dog_name)):
@@ -128,7 +139,7 @@ def check_emergency(text: str, dog_name: str | None = None) -> EmergencyRule | N
     for word in EMERGENCY_IGNORE:
         norm = norm.replace(word, "")
     for rule, pattern in _EMERGENCY_RE:
-        if pattern.search(norm):
+        if any(not _EMERGENCY_SKIP_RE.match(norm[m.end():]) for m in pattern.finditer(norm)):
             return rule
     return None
 
@@ -152,7 +163,9 @@ def extract_symptoms(text: str) -> list[str]:
     for name, keys in SYMPTOM_KEYWORDS.items():
         hit = any(_has_keyword(text, norm, pos, k) for k in keys)
         if not hit and name == "구토":
-            hit = any(not _negated(text[m.end():]) for m in _VOMIT_RE.finditer(text))
+            # '안 토해요'처럼 앞에 '안'이 오는 것도 부정으로 봅니다.
+            hit = any(not _negated(text[m.end():]) and not re.search(r"안\s*$", text[:m.start()])
+                      for m in _VOMIT_RE.finditer(text))
         if hit:
             found.append(name)
     return found
