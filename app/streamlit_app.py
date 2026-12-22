@@ -72,6 +72,17 @@ def md(text: str) -> str:
     return text.replace("~", r"\~")
 
 
+def answer_md(text: str) -> str:
+    """AI 답변의 줄바꿈을 유지합니다. 번호 목록 바로 뒤 문장이 마지막 항목에 붙지 않게 빈 줄을 넣습니다."""
+    lines = md(text).split("\n")
+    out = []
+    for i, line in enumerate(lines):
+        if i and re.match(r"\s*\d+\.\s", lines[i - 1]) and line.strip() and not re.match(r"\s*\d+\.\s", line):
+            out.append("")
+        out.append(line)
+    return "  \n".join(out)
+
+
 def plain(text: str, one_line: bool = True) -> str:
     """사용자 글·공공데이터처럼 서식이 아닌 글을 글자 그대로 보이게 합니다.
 
@@ -136,7 +147,7 @@ def show_result(r: dict) -> None:
         show_hospitals(r["hospitals"], r.get("location_label"))
         if r.get("notice"):
             st.info(r["notice"], icon="📞")
-    st.markdown(md(r["answer"]).replace("\n", "  \n"))  # 줄바꿈 유지
+    st.markdown(answer_md(r["answer"]))  # 줄바꿈 유지
     show_reasons(r["reasons"], r.get("rule"))
     show_sources(r["sources"])
     if r["level"] != "응급":
@@ -241,7 +252,7 @@ def records_page(dog: dict) -> None:
         with st.expander(f"{ts.strftime('%H:%M')} · {LEVELS[r['level']][0]} {r['level']} · {label}"):
             st.markdown(f"{level_badge(r['level'])} " + " ".join(f":gray-badge[{s}]" for s in r["symptoms"]))
             st.markdown(f"**보호자 입력:** {plain(r['message'])}")
-            st.markdown(md(r["answer"]).replace("\n", "  \n"))
+            st.markdown(answer_md(r["answer"]))
             show_reasons(r["reasons"], r.get("rule"))
             show_sources(r["sources"])
             if r["hospitals"]:
