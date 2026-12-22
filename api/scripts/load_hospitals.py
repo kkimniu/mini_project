@@ -24,13 +24,13 @@ def main() -> None:
     p.add_argument("--encoding", default="cp949")
     p.add_argument("--crs", default="EPSG:5174", help="원본 좌표계. 위도·경도면 EPSG:4326")
     p.add_argument("--name-col", default="사업장명")
-    p.add_argument("--address-col", default="도로명전체주소")
-    p.add_argument("--jibun-col", default="소재지전체주소")
-    p.add_argument("--phone-col", default="소재지전화")
+    p.add_argument("--address-col", default="도로명주소")
+    p.add_argument("--jibun-col", default="지번주소")
+    p.add_argument("--phone-col", default="전화번호")
     p.add_argument("--status-col", default="영업상태명")
     p.add_argument("--open-value", default="영업/정상")
-    p.add_argument("--x-col", default="좌표정보x(epsg5174)")
-    p.add_argument("--y-col", default="좌표정보y(epsg5174)")
+    p.add_argument("--x-col", default="좌표정보(X)")
+    p.add_argument("--y-col", default="좌표정보(Y)")
     a = p.parse_args()
 
     from pyproj import Transformer

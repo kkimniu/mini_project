@@ -1,4 +1,4 @@
-"""RAG: 보호자 질문과 비슷한 수의사 상담 자료를 찾습니다."""
+"""RAG: 보호자 질문과 비슷한 AI Hub 반려견 상담 자료를 찾습니다."""
 
 from typing import Protocol
 

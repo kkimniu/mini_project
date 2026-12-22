@@ -5,6 +5,23 @@
 
 | 파일 | 내려받는 곳 | 넣는 명령 |
 |---|---|---|
-| `aihub/*.json` | AI Hub 반려견 성장 및 질병 관련 말뭉치 (승인 필요) | `python -m api.scripts.ingest_aihub api/data/aihub` |
-| `animal_hospitals.csv` | 공공데이터포털 행정안전부 동물병원 | `python -m api.scripts.load_hospitals api/data/animal_hospitals.csv` |
+| `aihub/` (zip 그대로) → `aihub_qa/` (압축 푼 JSON) | AI Hub 반려견 성장 및 질병 관련 말뭉치 데이터 (승인 필요, 내국인만) | `python -m api.scripts.ingest_aihub api/data/aihub_qa --limit 4000` |
+| `animal_hospitals.csv` | 공공데이터포털 행정안전부_동물_동물병원 (data.go.kr 15045050) | `python -m api.scripts.load_hospitals api/data/animal_hospitals.csv` |
 | (예정) 증상분류 | 공공데이터포털 KISTI 동물질병 증상분류 | 응급 키워드 다듬기에 사용 |
+
+## AI Hub
+
+- 필요한 것은 `02.라벨링데이터`의 `TL_질의응답데이터_*.zip`, `VL_질의응답데이터_*.zip`입니다. 원천데이터(말뭉치)는 쓰지 않습니다.
+- zip을 `aihub_qa/`에 풉니다. zip 안 파일 이름이 `/`로 시작하므로 앞의 `/`를 떼고 풉니다.
+- JSON 하나가 질문 하나입니다: `{"meta": {"lifeCycle", "department", "disease"}, "qa": {"instruction", "input", "output"}}`
+  - 질문은 `qa.input`, 답변은 `qa.output`입니다. `qa.instruction`은 AI에게 준 지시문이라 쓰지 않습니다.
+- 2026-12-22 기준 21,606건이고, 그중 기본 키워드(구토, 설사, 이물, 중독 등)에 맞는 3,423건을 넣습니다.
+- AI Hub 페이지에 "LLM 생성" 데이터로 표시되어 있습니다. 수의사가 직접 쓴 답변이라고 소개하지 않습니다.
+
+## 동물병원 CSV
+
+- 받은 파일 이름을 `animal_hospitals.csv`로 바꿉니다. 인코딩은 cp949, 좌표계는 EPSG:5174입니다.
+- 열 이름: `사업장명`, `영업상태명`, `도로명주소`, `지번주소`, `전화번호`, `좌표정보(X)`, `좌표정보(Y)` (스크립트 기본값과 같음)
+- 2026-12-22 기준 10,693곳 중 영업 중이고 좌표가 있는 5,271곳을 넣었습니다.
+- 같은 파일을 두 번 넣으면 병원이 중복됩니다.
+- 전화번호에 지역번호가 빠진 곳이 있습니다. (예: `36728441`)

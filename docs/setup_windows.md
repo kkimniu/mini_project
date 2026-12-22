@@ -106,7 +106,7 @@ cp .env.example .env
 .venv/Scripts/python.exe -m api.scripts.seed_demo
 ```
 
-강아지 2마리(콩이, 초코), 콩이의 구토 기록 2건, 강남역 근처 데모 병원 5곳이 들어갑니다.
+강아지 2마리(콩이, 초코)와 콩이의 구토 기록 2건이 들어갑니다. 병원은 넣지 않으므로 아래 `load_hospitals`로 실제 병원을 넣습니다.
 다시 넣으려면 `--reset`을 붙입니다.
 
 실제 데이터는 `api/data/README.md`의 안내대로 내려받은 뒤 넣습니다. (AI Hub는 승인이 필요합니다. 이 단계는 아직 해 보지 않았습니다.)

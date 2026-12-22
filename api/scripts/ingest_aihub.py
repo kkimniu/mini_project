@@ -30,8 +30,11 @@ def iter_items(path: Path):
 
 
 def pick(item: dict, keys: list[str]) -> str | None:
+    """키를 차례로 찾습니다. 'qa.input'처럼 점으로 안쪽 키를 가리킬 수 있습니다."""
     for k in keys:
-        v = item.get(k)
+        v = item
+        for part in k.split("."):
+            v = v.get(part) if isinstance(v, dict) else None
         if isinstance(v, str) and v.strip():
             return v.strip()
     return None
@@ -42,8 +45,10 @@ def main() -> None:
     p.add_argument("folder", type=Path)
     p.add_argument("--limit", type=int, default=3000)
     p.add_argument("--keywords", default=DEFAULT_KEYWORDS, help="쉼표로 구분. 빈 문자열이면 전부")
-    p.add_argument("--question-keys", default="input,instruction,question")
-    p.add_argument("--answer-keys", default="output,answer")
+    # 실제 AI Hub 파일 구조: {"meta": {...}, "qa": {"instruction", "input", "output"}}
+    # instruction은 AI에게 준 지시문이라 질문으로 쓰지 않습니다.
+    p.add_argument("--question-keys", default="qa.input,input,question")
+    p.add_argument("--answer-keys", default="qa.output,output,answer")
     p.add_argument("--batch", type=int, default=32)
     a = p.parse_args()
 
