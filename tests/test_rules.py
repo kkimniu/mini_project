@@ -186,3 +186,19 @@ def test_more_negated_symptoms():
     for t in ["토하진 않았어요", "안 토해요", "피는 안 토했어요"]:
         assert "구토" not in rules.extract_symptoms(t), t
     assert "경련" not in rules.extract_symptoms("경련하진 않았어요")
+
+
+def test_not_stopping_or_while_or_gone_is_still_emergency():
+    for t, name in [("경련이 안 멈춰요", "경련·발작"), ("경련 안 멈춰요", "경련·발작"),
+                    ("발작이 안 끝나요", "경련·발작"), ("경련이 멈추지 않아요", "경련·발작"),
+                    ("발작이 끝나지 않아요", "경련·발작"), ("경련이 그치지 않아요", "경련·발작"),
+                    ("경련이 줄지 않아요", "경련·발작"),
+                    ("혈변이 멈추지 않아요", "피를 토하거나 많은 혈변"),
+                    ("혈변이 안 멈춰요", "피를 토하거나 많은 혈변"),
+                    ("경련하면서 침 흘려요", "경련·발작"), ("발작하면서 오줌 쌌어요", "경련·발작"),
+                    ("포도 먹으면서 놀았어요", "포도·건포도 섭취"),
+                    ("식탁 위 초콜릿이 없어졌어요", "초콜릿 섭취"), ("포도가 없어졌어요", "포도·건포도 섭취"),
+                    ("경련 안 했는데 지금 해요", "경련·발작"),
+                    ("초콜릿은 안 먹었는데 토해요", "초콜릿 섭취")]:
+        rule = rules.check_emergency(t)
+        assert rule is not None and rule.name == name, t

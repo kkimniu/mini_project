@@ -102,13 +102,24 @@ _SKIP_CHARS = re.compile(r"[\s\.,!?~·]")
 
 # 응급 키워드 바로 뒤(띄어쓰기를 지운 글)가 부정이거나 가정하는 질문이면 응급 규칙을 건너뛰고 AI에게 맡깁니다.
 # 예: '초콜릿은 안 먹었어요', '경련 없어요', '경련하진 않았어요', '초콜릿 먹으면 위험해요?', '포도 줘도 돼요?'
-# '먹었으면'처럼 이미 일어난 일은 건너뛰지 않습니다.
+# 애매하면 응급 쪽으로 둡니다. 그래서 아래는 건너뛰지 않습니다.
+# '먹었으면'(이미 일어난 일), '안 멈춰요'·'멈추지 않아요'(멈추지 않음), '하면서'(동시에),
+# '없어졌어요'(먹었을 수 있음), '안 했는데 지금 해요'(뒤에 '는데', '지만', '다가')
 _EMERGENCY_SKIP_RE = re.compile(
     r"^(?:은|는|이|가|을|를|도|만)?"
-    r"(?:안[가-힣]|없|[가-힣]{0,3}?(?:지|진|질)(?:은|는|도)?않"
-    r"|(?:먹이|먹|마시|핥|씹|삼키|하|주)?으?면"
+    r"(?:안(?:했|해|하|함|먹|마셨|마셔|마시|핥|삼켰|삼키|씹|줬|줘)"
+    r"|없(?!어졌|어진|어지|어져)"
+    r"|(?:하|했|먹|마시|핥|삼키|씹|쉬|있|토하)?(?:지|진|질)(?:은|는|도)?않"
+    r"|(?:먹이|먹|마시|핥|씹|삼키|하|주)?으?면(?!서)"
     r"|(?:먹어|먹여|줘|주어|마셔|핥아|해)?도(?:되|돼))"
 )
+_CONTRAST_RE = re.compile(r"[가-힣]{0,4}?(?:는데|지만|다가)")
+
+
+def _skip_emergency(rest: str) -> bool:
+    """응급 키워드 바로 뒤(rest)가 부정이나 가정이라 AI에게 맡길 글이면 True."""
+    m = _EMERGENCY_SKIP_RE.match(rest)
+    return bool(m) and not _CONTRAST_RE.match(rest[m.end():])
 
 
 def _negated(rest: str) -> bool:
@@ -139,7 +150,7 @@ def check_emergency(text: str, dog_name: str | None = None) -> EmergencyRule | N
     for word in EMERGENCY_IGNORE:
         norm = norm.replace(word, "")
     for rule, pattern in _EMERGENCY_RE:
-        if any(not _EMERGENCY_SKIP_RE.match(norm[m.end():]) for m in pattern.finditer(norm)):
+        if any(not _skip_emergency(norm[m.end():]) for m in pattern.finditer(norm)):
             return rule
     return None
 
