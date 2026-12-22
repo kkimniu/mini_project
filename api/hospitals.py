@@ -34,8 +34,11 @@ class KakaoGeocoder:
                     label = d.get("address_name") or d.get("place_name") or query
                     return {"lat": float(d["y"]), "lon": float(d["x"]), "label": label}
             except httpx.HTTPStatusError as e:
-                if e.response.status_code in (401, 403):
+                if e.response.status_code == 401:
                     raise KakaoError("카카오 API 키가 올바르지 않아 위치를 찾지 못했습니다.") from e
+                if e.response.status_code == 403:  # 앱에서 카카오맵 사용 설정이 꺼져 있을 때도 403입니다.
+                    raise KakaoError("카카오 API 권한이 없어 위치를 찾지 못했습니다. "
+                                     "카카오 앱에서 카카오맵 사용 설정을 확인해 주세요.") from e
                 raise KakaoError("카카오 위치 검색에 실패했습니다.") from e
             except httpx.HTTPError as e:  # 시간 초과, 연결 실패 등
                 raise KakaoError("카카오 위치 검색에 연결하지 못했습니다.") from e
@@ -44,6 +47,21 @@ class KakaoGeocoder:
         return None
 
 
+def format_phone(phone: str | None) -> str | None:
+    """공공데이터 전화번호에 하이픈을 넣습니다. 지역번호가 없는 번호는 추측하지 않고 표시만 합니다."""
+    digits = "".join(c for c in (phone or "") if c.isdigit())
+    if not digits:
+        return None
+    if digits.startswith("02") and len(digits) in (9, 10):
+        return f"02-{digits[2:-4]}-{digits[-4:]}"
+    if digits.startswith("0") and len(digits) in (10, 11):
+        return f"{digits[:3]}-{digits[3:-4]}-{digits[-4:]}"
+    if not digits.startswith("0") and len(digits) in (7, 8):
+        return f"{digits[:-4]}-{digits[-4:]} (지역번호 없음)"
+    return phone
+
+
 def search_hospitals(repo: Repository, lat: float, lon: float,
                      radius_km: float = 5.0, limit: int = 5) -> list[Hospital]:
-    return repo.nearby_hospitals(lat, lon, radius_km, limit)
+    hospitals = repo.nearby_hospitals(lat, lon, radius_km, limit)
+    return [h.model_copy(update={"phone": format_phone(h.phone)}) for h in hospitals]

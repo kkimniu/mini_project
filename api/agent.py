@@ -2,7 +2,7 @@
 
 Claude가 스스로 부르는 도구는 두 개입니다.
 - get_pet_profile: 강아지 프로필과 최근 7일 기록
-- search_vet_docs: RAG로 수의사 상담 자료 검색
+- search_vet_docs: RAG로 AI Hub 반려견 상담 자료 검색
 
 나머지 도구(find_location, search_hospitals, save_consultation)는
 빠뜨리면 안 되는 단계라서 판정 뒤에 코드가 항상 실행합니다. (pipeline.py)
@@ -19,7 +19,7 @@ SYSTEM_PROMPT = """당신은 '병원갈까'의 반려견 건강 상담 도우미
 
 순서
 1. get_pet_profile로 강아지 정보와 최근 7일 기록을 확인합니다.
-2. search_vet_docs로 비슷한 수의사 상담 자료를 찾습니다.
+2. search_vet_docs로 비슷한 반려견 상담 자료를 찾습니다.
 3. 응급도를 '응급', '주의', '관찰' 중 하나로 정합니다.
    - 응급: 지금 바로 병원에 가야 함
    - 주의: 오늘이나 내일 안에 진료를 권함
@@ -51,7 +51,7 @@ TOOLS = [
     },
     {
         "name": "search_vet_docs",
-        "description": "AI Hub 반려견 상담 말뭉치(보호자 질문과 수의사 답변)에서 증상과 비슷한 "
+        "description": "AI Hub 반려견 성장 및 질병 관련 말뭉치(보호자 질문과 전문가 답변)에서 증상과 비슷한 "
                        "자료를 찾습니다. 비슷한 자료가 없으면 found가 false입니다.",
         "strict": True,
         "input_schema": {

@@ -106,7 +106,7 @@ cp .env.example .env
 .venv/Scripts/python.exe -m api.scripts.seed_demo
 ```
 
-강아지 2마리(콩이, 초코), 콩이의 구토 기록 2건, 강남역 근처 데모 병원 5곳이 들어갑니다.
+강아지 2마리(콩이, 초코)와 콩이의 구토 기록 2건이 들어갑니다. 병원은 넣지 않으므로 아래 `load_hospitals`로 실제 병원을 넣습니다.
 다시 넣으려면 `--reset`을 붙입니다.
 
 실제 데이터는 `api/data/README.md`의 안내대로 내려받은 뒤 넣습니다. (AI Hub는 승인이 필요합니다. 이 단계는 아직 해 보지 않았습니다.)
@@ -122,11 +122,14 @@ cp .env.example .env
 .venv/Scripts/python.exe -m pytest -q
 ```
 
-PostgreSQL 테스트까지 돌리려면 테스트용 DB(예: `hg_test`, `vector` 확장 포함)를 만들고 `TEST_DATABASE_URL`에 주소를 넣습니다. 이 PC에서는 51개가 모두 통과했습니다.
+PostgreSQL 테스트까지 돌리려면 테스트용 DB(예: `hg_test`, `vector` 확장 포함)를 만들고 `TEST_DATABASE_URL`에 주소를 넣습니다. 이 PC에서는 62개가 모두 통과했습니다.
 
 ## 9. 서버 두 개 실행
 
-터미널을 두 개 엽니다.
+**한 번에 켜기:** 프로젝트 폴더의 `start_windows.bat`을 두 번 클릭합니다.
+DB가 꺼져 있으면 켜고, AI 서버와 화면을 새 창 두 개로 엽니다. 끌 때는 그 두 창을 닫습니다.
+
+직접 켜려면 터미널을 두 개 엽니다.
 
 **터미널 1: AI 서버**
 

@@ -7,11 +7,10 @@
 넣는 데이터:
 - 강아지 '콩이'(말티즈, 3살, 3.2kg)와 '초코'(4.5kg)
 - 콩이의 지난 이틀 구토 기록 2건
-  (오늘 세 번째 구토를 입력하면 반복 규칙으로 '주의'가 됩니다)
-- 서울 강남역 근처 데모 동물병원 5곳 (가짜 이름, 전화번호 없음)
+  (오늘 세 번째 구토를 입력하면 반복 규칙으로 응급도가 한 단계 올라갑니다)
 
---reset은 이름이 '콩이'·'초코'인 강아지(기록 포함)와
-이름이 '데모동물병원'으로 시작하는 병원만 지웁니다.
+병원은 넣지 않습니다. 실제 병원은 load_hospitals로 공공데이터를 넣습니다.
+--reset은 이름이 '콩이'·'초코'인 강아지(기록 포함)만 지웁니다.
 """
 
 import argparse
@@ -22,16 +21,6 @@ from ..db import Repository
 from ..models import DogIn, Record
 
 DEMO_DOG_NAMES = ("콩이", "초코")
-DEMO_HOSPITAL_PREFIX = "데모동물병원"
-
-# 강남역 근처 좌표를 조금씩 다르게 잡은 가짜 병원입니다. 실제 병원이 아닙니다.
-DEMO_HOSPITAL_POINTS = (
-    (37.4985, 127.0280),
-    (37.4962, 127.0261),
-    (37.5004, 127.0301),
-    (37.4950, 127.0320),
-    (37.5030, 127.0250),
-)
 
 
 def seed(repo: Repository, now: datetime | None = None) -> dict[str, int]:
@@ -55,23 +44,17 @@ def seed(repo: Repository, now: datetime | None = None) -> dict[str, int]:
             reasons=["데모 기록입니다."],
         ))
 
-    for i, (lat, lon) in enumerate(DEMO_HOSPITAL_POINTS, start=1):
-        repo.add_hospital(f"{DEMO_HOSPITAL_PREFIX}{i}", "서울 강남역 근처(데모 주소)", None, lat, lon)
-
-    return {"dogs": 2, "records": len(vomit_logs), "hospitals": len(DEMO_HOSPITAL_POINTS)}
+    return {"dogs": 2, "records": len(vomit_logs)}
 
 
 def reset_demo(conn) -> None:
     """데모 데이터만 지웁니다. 상담 기록은 강아지를 지울 때 함께 지워집니다."""
     conn.execute("DELETE FROM dogs WHERE name = ANY(%s)", (list(DEMO_DOG_NAMES),))
-    conn.execute("DELETE FROM hospitals WHERE name LIKE %s", (DEMO_HOSPITAL_PREFIX + "%",))
 
 
 def demo_exists(conn) -> bool:
     row = conn.execute(
-        """SELECT (SELECT count(*) FROM dogs WHERE name = ANY(%s))
-                + (SELECT count(*) FROM hospitals WHERE name LIKE %s) AS n""",
-        (list(DEMO_DOG_NAMES), DEMO_HOSPITAL_PREFIX + "%"),
+        "SELECT count(*) AS n FROM dogs WHERE name = ANY(%s)", (list(DEMO_DOG_NAMES),)
     ).fetchone()
     return row["n"] > 0
 
@@ -107,7 +90,7 @@ def main() -> int:
         return 1
 
     n = seed(repo)
-    print(f"넣었습니다: 강아지 {n['dogs']}마리, 기록 {n['records']}건, 데모 병원 {n['hospitals']}곳")
+    print(f"넣었습니다: 강아지 {n['dogs']}마리, 기록 {n['records']}건")
     return 0
 
 

@@ -13,7 +13,7 @@ NOW = datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
 def test_seed_builds_scenario():
     repo = MemoryRepository()
     counts = seed_demo.seed(repo, NOW)
-    assert counts == {"dogs": 2, "records": 2, "hospitals": 5}
+    assert counts == {"dogs": 2, "records": 2}
     dogs = {d.name: d for d in repo.list_dogs()}
     assert dogs["콩이"].breed == "말티즈" and dogs["콩이"].weight_kg == 3.2
     assert dogs["초코"].weight_kg == 4.5
@@ -28,12 +28,10 @@ def test_third_vomit_raises_to_caution():
     assert level == "주의" and reason
 
 
-def test_demo_hospitals_look_fake_and_are_near_gangnam():
+def test_seed_adds_no_hospitals():
     repo = MemoryRepository()
     seed_demo.seed(repo, NOW)
-    found = repo.nearby_hospitals(37.4979, 127.0276, 3, 10)
-    assert len(found) == 5
-    assert all(h.name.startswith("데모동물병원") and h.phone is None for h in found)
+    assert repo.nearby_hospitals(37.4979, 127.0276, 3, 10) == []
 
 
 def test_missing_database_url_gives_friendly_error():

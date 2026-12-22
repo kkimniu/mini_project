@@ -104,6 +104,13 @@ def test_geocoder_bad_key():
     assert "키" in e.value.message
 
 
+def test_geocoder_map_service_off():
+    body = {"errorType": "NotAuthorizedError", "message": "App disabled OPEN_MAP_AND_LOCAL service."}
+    with pytest.raises(KakaoError) as e:
+        geocoder(lambda r: httpx.Response(403, json=body)).find_location("강남역")
+    assert "카카오맵 사용 설정" in e.value.message
+
+
 def test_geocoder_ok_and_empty():
     doc = {"documents": [{"x": "127.03", "y": "37.5", "address_name": "서울"}]}
     assert geocoder(lambda r: httpx.Response(200, json=doc)).find_location("a")["lat"] == 37.5
