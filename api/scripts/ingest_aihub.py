@@ -10,6 +10,7 @@
 
 import argparse
 import json
+import time
 from pathlib import Path
 
 from ..config import get_settings
@@ -55,7 +56,14 @@ def main() -> None:
     keywords = [k for k in a.keywords.split(",") if k]
     q_keys, a_keys = a.question_keys.split(","), a.answer_keys.split(",")
 
-    pairs = []
+    st = get_settings()
+    repo = PostgresRepository(st.database_url)
+    repo.init_schema()
+    # 이미 넣은 질문은 건너뜁니다. 중간에 멈춰도 다시 실행하면 이어서 넣고, 중복도 생기지 않습니다.
+    existing = {r["question"] for r in repo.conn.execute(
+        "SELECT question FROM vet_docs WHERE source_name = %s", (SOURCE_NAME,))}
+
+    pairs, skipped = [], 0
     for f in sorted(a.folder.rglob("*.json")):
         for item in iter_items(f):
             q, ans = pick(item, q_keys), pick(item, a_keys)
@@ -63,27 +71,30 @@ def main() -> None:
                 continue
             if keywords and not any(k in q for k in keywords):
                 continue
+            if q in existing:
+                skipped += 1
+                continue
+            existing.add(q)
             pairs.append((q, ans))
             if len(pairs) >= a.limit:
                 break
         if len(pairs) >= a.limit:
             break
-    print(f"넣을 자료: {len(pairs)}건")
+    print(f"넣을 자료: {len(pairs)}건 (이미 있어서 건너뜀 {skipped}건)")
     if not pairs:
-        print("자료가 없습니다. 폴더 경로와 --question-keys / --answer-keys를 확인해 주세요.")
+        print("새로 넣을 자료가 없습니다. 폴더 경로와 --question-keys / --answer-keys를 확인해 주세요.")
         return
 
-    st = get_settings()
-    repo = PostgresRepository(st.database_url)
-    repo.init_schema()
     embedder = BGEM3Embedder(st.embedding_model)
     for i in range(0, len(pairs), a.batch):
         chunk = pairs[i:i + a.batch]
+        t0 = time.time()
         # 질문과 답을 함께 임베딩해야 증상 문장으로 검색이 잘 됩니다.
         vectors = embedder.embed([f"질문: {q}\n답변: {ans}" for q, ans in chunk])
+        t1 = time.time()
         for (q, ans), v in zip(chunk, vectors):
             repo.add_doc(q[:60], q, ans, SOURCE_NAME, SOURCE_URL, v)
-        print(f"{min(i + a.batch, len(pairs))}/{len(pairs)}")
+        print(f"{min(i + a.batch, len(pairs))}/{len(pairs)} (임베딩 {t1 - t0:.1f}초, 저장 {time.time() - t1:.1f}초)")
     print("완료")
 
 
