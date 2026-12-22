@@ -66,6 +66,11 @@ def to_kst(value: str) -> pd.Timestamp:
     return ts.tz_convert("Asia/Seoul")
 
 
+def md(text: str) -> str:
+    """마크다운에서 '~'가 취소선이 되지 않게 합니다. 예: '2~3번'"""
+    return text.replace("~", r"\~")
+
+
 def level_badge(level: str) -> str:
     icon, color, _ = LEVELS[level]
     return f":{color}-badge[{icon} {level}]"
@@ -77,9 +82,9 @@ def show_reasons(reasons: list[str], rule: str | None) -> None:
         st.warning(f"규칙으로 바로 판정했습니다: **{rule}**", icon="📌")
     for reason in reasons:
         if reason.startswith(RULE_PREFIXES):
-            st.warning(reason, icon="📌")
+            st.warning(md(reason), icon="📌")
         else:
-            st.markdown(f"- {reason}")
+            st.markdown(f"- {md(reason)}")
 
 
 def show_sources(sources: list[dict]) -> None:
@@ -87,9 +92,9 @@ def show_sources(sources: list[dict]) -> None:
         return
     with st.expander(f"참고한 자료 {len(sources)}건"):
         for s in sources:
-            st.markdown(f"- [{s['title']}]({s['url']})" if s.get("url") else f"- {s['title']}")
+            st.markdown(f"- [{md(s['title'])}]({s['url']})" if s.get("url") else f"- {md(s['title'])}")
             if s.get("snippet"):
-                st.caption(s["snippet"])
+                st.caption(md(s["snippet"]))
 
 
 def show_hospitals(hospitals: list[dict]) -> None:
@@ -111,7 +116,7 @@ def show_result(r: dict) -> None:
     LEVEL_BOX[r["level"]](f"### {icon} 응급도: {r['level']}\n{guide}")
     if r["level"] == "응급":  # 응급이면 병원 목록을 안내보다 먼저 보여 줍니다.
         show_hospitals(r["hospitals"])
-    st.markdown(r["answer"].replace("\n", "  \n"))  # 줄바꿈 유지
+    st.markdown(md(r["answer"]).replace("\n", "  \n"))  # 줄바꿈 유지
     show_reasons(r["reasons"], r.get("rule"))
     show_sources(r["sources"])
     if r["level"] != "응급":
@@ -160,12 +165,12 @@ def consult_page(dog: dict) -> None:
             if msg["role"] == "assistant":
                 show_result(msg["data"])
             else:
-                st.markdown(msg["data"])
+                st.markdown(md(msg["data"]))
 
     if text := st.chat_input(f"{dog['name']}의 증상을 적어 주세요"):
         history.append({"role": "user", "data": text})
         with st.chat_message("user"):
-            st.markdown(text)
+            st.markdown(md(text))
         with st.chat_message("assistant"):
             try:
                 with st.spinner("상담 중입니다..."):
@@ -212,8 +217,8 @@ def records_page(dog: dict) -> None:
         label = ", ".join(r["symptoms"]) or r.get("rule") or "증상 미분류"
         with st.expander(f"{ts.strftime('%H:%M')} · {LEVELS[r['level']][0]} {r['level']} · {label}"):
             st.markdown(f"{level_badge(r['level'])} " + " ".join(f":gray-badge[{s}]" for s in r["symptoms"]))
-            st.markdown(f"**보호자 입력:** {r['message']}")
-            st.markdown(r["answer"].replace("\n", "  \n"))
+            st.markdown(f"**보호자 입력:** {md(r['message'])}")
+            st.markdown(md(r["answer"]).replace("\n", "  \n"))
             show_reasons(r["reasons"], r.get("rule"))
             show_sources(r["sources"])
             if r["hospitals"]:

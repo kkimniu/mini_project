@@ -72,7 +72,7 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
         raise DogNotFound(req.dog_id)
 
     symptoms = rules.extract_symptoms(req.message)
-    rule = rules.check_emergency(req.message)
+    rule = rules.check_emergency(req.message, dog.name)
     sources: list[Source] = []
 
     if rule:
