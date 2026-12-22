@@ -72,7 +72,7 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
         raise DogNotFound(req.dog_id)
 
     symptoms = rules.extract_symptoms(req.message)
-    rule = rules.check_emergency(req.message)
+    rule = rules.check_emergency(req.message, dog.name)
     sources: list[Source] = []
 
     if rule:
@@ -124,6 +124,8 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
             else:
                 if place:
                     hospitals = search_hospitals(s.repo, place["lat"], place["lon"])
+                    if level == "응급":  # 응급이면 이름에 "24시"가 있는 병원을 위로 (나머지는 거리순 유지)
+                        hospitals.sort(key=lambda h: "24시" not in h.name)
                     notice = HOSPITAL_NOTICE if hospitals else "반경 5km 안에서 동물병원을 찾지 못했습니다."
                 else:
                     notice = "입력한 위치를 찾지 못했습니다. 주소나 역 이름으로 다시 입력해 주세요."

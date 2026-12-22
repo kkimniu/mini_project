@@ -94,3 +94,42 @@ def test_every_rule_keyword_is_normalized_form():
         assert all(k == k.strip() and " " not in k for k in rule.keywords), rule.name
     for name, keys in rules.SYMPTOM_KEYWORDS.items():
         assert all(" " not in k for k in keys), name
+
+
+def test_negated_symptoms_are_not_recorded():
+    assert rules.extract_symptoms("구토는 안 하고 설사만 해요") == ["설사"]
+    assert rules.extract_symptoms("기침은 안 해요") == []
+    assert rules.extract_symptoms("가려워하지는 않아요") == []
+    assert rules.extract_symptoms("토하지 않았어요") == []
+    assert rules.extract_symptoms("구토가 없어요") == []
+
+
+def test_negation_check_keeps_real_symptoms():
+    assert rules.extract_symptoms("구토 후 기운이 없어요") == ["구토", "무기력"]
+    assert rules.extract_symptoms("토하고 안 먹어요") == ["구토", "식욕 부진"]
+    assert rules.extract_symptoms("기침이 멈추지 않아요") == ["기침"]
+    assert rules.extract_symptoms("숨이 안 쉬어져요") == ["호흡 이상"]
+
+
+def test_negated_vomit_does_not_trigger_repeat_rule():
+    recent = [(NOW - timedelta(days=2), ["구토"]), (NOW - timedelta(days=1), ["구토"])]
+    symptoms = rules.extract_symptoms("구토는 안 하고 설사만 해요")
+    assert rules.apply_repeat_rule("관찰", symptoms, recent, NOW) == ("관찰", None)
+
+
+def test_vomit_without_spaces():
+    assert rules.extract_symptoms("또토했어요") == ["구토"]
+    assert rules.extract_symptoms("두번토했어요") == ["구토"]
+
+
+def test_medical_terms_with_grape_are_not_emergency():
+    assert rules.check_emergency("눈에 포도막염이 있다고 들었어요") is None
+    assert rules.check_emergency("포도상구균 피부염 같아요") is None
+    assert rules.check_emergency("포도를 먹었어요").name == "포도·건포도 섭취"
+
+
+def test_dog_name_is_not_emergency_keyword():
+    assert rules.check_emergency("우리 포도가 토했어요", dog_name="포도") is None
+    # 이름을 지워도 진짜 응급은 그대로 잡습니다.
+    assert rules.check_emergency("포도가 포도를 먹었어요", dog_name="포도").name == "포도·건포도 섭취"
+    assert rules.check_emergency("코코가 코코아를 핥았어요", dog_name="코코").name == "초콜릿 섭취"

@@ -5,7 +5,7 @@
     python -m api.scripts.seed_demo --reset    # 데모 데이터를 지우고 다시 넣습니다
 
 넣는 데이터:
-- 강아지 '콩이'(말티즈, 3살, 3.2kg)와 '초코'(4.5kg)
+- 강아지 '콩이'(말티즈, 3살, 3.2kg)와 '초코'(푸들, 4.5kg)
 - 콩이의 지난 이틀 구토 기록 2건
   (오늘 세 번째 구토를 입력하면 반복 규칙으로 응급도가 한 단계 올라갑니다)
 
@@ -27,7 +27,7 @@ def seed(repo: Repository, now: datetime | None = None) -> dict[str, int]:
     """데모 데이터를 넣고 넣은 개수를 돌려줍니다."""
     now = now or datetime.now(timezone.utc)
     kongi = repo.create_dog(DogIn(name="콩이", breed="말티즈", age_years=3, weight_kg=3.2))
-    repo.create_dog(DogIn(name="초코", weight_kg=4.5))
+    repo.create_dog(DogIn(name="초코", breed="푸들", weight_kg=4.5))
 
     vomit_logs = (
         (timedelta(days=2), "어제부터 밥 먹고 나서 한 번 토했어요."),

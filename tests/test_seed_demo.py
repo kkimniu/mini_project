@@ -16,7 +16,7 @@ def test_seed_builds_scenario():
     assert counts == {"dogs": 2, "records": 2}
     dogs = {d.name: d for d in repo.list_dogs()}
     assert dogs["콩이"].breed == "말티즈" and dogs["콩이"].weight_kg == 3.2
-    assert dogs["초코"].weight_kg == 4.5
+    assert dogs["초코"].breed == "푸들" and dogs["초코"].weight_kg == 4.5
 
 
 def test_third_vomit_raises_to_caution():
