@@ -5,6 +5,7 @@ FastAPI 서버(uvicorn api.main:app)가 먼저 켜져 있어야 합니다.
 """
 
 import os
+import re
 
 import httpx
 import pandas as pd
@@ -71,6 +72,21 @@ def md(text: str) -> str:
     return text.replace("~", r"\~")
 
 
+def plain(text: str, one_line: bool = True) -> str:
+    """사용자 글·공공데이터처럼 서식이 아닌 글을 글자 그대로 보이게 합니다.
+
+    예: 병원 이름의 '*출장진료', 자료 제목의 줄바꿈, '# 1. 토했어요' 같은 입력
+    """
+    lines = [" ".join(text.split())] if one_line else [" ".join(x.split()) for x in text.splitlines()]
+    out = []
+    for line in lines:
+        line = re.sub(r"([\\`*_\[\]#>~|$])", r"\\\1", line)
+        line = re.sub(r"^(\d+)\.", r"\1\\.", line)  # '1.'로 시작하면 번호 목록이 되지 않게
+        line = re.sub(r"^([-+])", r"\\\1", line)  # '-'로 시작하면 글머리 기호가 되지 않게
+        out.append(line)
+    return "  \n".join(out)
+
+
 def level_badge(level: str) -> str:
     icon, color, _ = LEVELS[level]
     return f":{color}-badge[{icon} {level}]"
@@ -92,9 +108,9 @@ def show_sources(sources: list[dict]) -> None:
         return
     with st.expander(f"참고한 자료 {len(sources)}건"):
         for s in sources:
-            st.markdown(f"- [{md(s['title'])}]({s['url']})" if s.get("url") else f"- {md(s['title'])}")
+            st.markdown(f"- [{plain(s['title'])}]({s['url']})" if s.get("url") else f"- {plain(s['title'])}")
             if s.get("snippet"):
-                st.caption(md(s["snippet"]))
+                st.caption(plain(s["snippet"]))
 
 
 def show_hospitals(hospitals: list[dict], location_label: str | None = None) -> None:
@@ -102,15 +118,15 @@ def show_hospitals(hospitals: list[dict], location_label: str | None = None) -> 
         return
     st.subheader("근처 동물병원")
     if location_label:
-        st.caption(f"기준 위치: {md(location_label)} · 다른 곳이면 왼쪽 '내 위치'를 더 자세히 적어 주세요.")
+        st.caption(f"기준 위치: {plain(location_label)} · 다른 곳이면 왼쪽 '내 위치'를 더 자세히 적어 주세요.")
     st.map(pd.DataFrame(hospitals)[["lat", "lon"]], size=40)
     for i, h in enumerate(hospitals, 1):
         p = h.get("phone")
         # 지역번호가 없는 번호는 눌러서 걸면 다른 곳으로 갈 수 있어 글자로만 보여 줍니다.
         phone = "" if not p else (f" · ☎ {p}" if "지역번호 없음" in p else f" · [☎ {p}](tel:{p})")
-        st.markdown(f"**{i}. {h['name']}** · {h['distance_km']}km{phone}")
+        st.markdown(f"**{i}. {plain(h['name'])}** · {h['distance_km']}km{phone}")
         if h.get("address"):
-            st.caption(h["address"])
+            st.caption(plain(h["address"]))
 
 
 def show_result(r: dict) -> None:
@@ -171,13 +187,13 @@ def consult_page(dog: dict) -> None:
             if msg["role"] == "assistant":
                 show_result(msg["data"])
             else:
-                st.markdown(md(msg["data"]))
+                st.markdown(plain(msg["data"], one_line=False))
 
     text = st.chat_input(f"{dog['name']}의 증상을 적어 주세요", max_chars=2000)
     if text and text.strip():
         history.append({"role": "user", "data": text})
         with st.chat_message("user"):
-            st.markdown(md(text))
+            st.markdown(plain(text, one_line=False))
         with st.chat_message("assistant"):
             try:
                 with st.spinner("상담 중입니다..."):
@@ -224,7 +240,7 @@ def records_page(dog: dict) -> None:
         label = ", ".join(r["symptoms"]) or r.get("rule") or "증상 미분류"
         with st.expander(f"{ts.strftime('%H:%M')} · {LEVELS[r['level']][0]} {r['level']} · {label}"):
             st.markdown(f"{level_badge(r['level'])} " + " ".join(f":gray-badge[{s}]" for s in r["symptoms"]))
-            st.markdown(f"**보호자 입력:** {md(r['message'])}")
+            st.markdown(f"**보호자 입력:** {plain(r['message'])}")
             st.markdown(md(r["answer"]).replace("\n", "  \n"))
             show_reasons(r["reasons"], r.get("rule"))
             show_sources(r["sources"])

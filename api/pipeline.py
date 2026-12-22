@@ -137,8 +137,9 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
                     far = not hospitals
                     if far:  # 5km 안에 없으면 30km까지 넓혀 찾습니다.
                         hospitals = search_hospitals(s.repo, place["lat"], place["lon"], FAR_RADIUS_KM)
-                    if level == "응급":  # 응급이면 이름에 "24시"가 있는 병원을 위로 (나머지는 거리순 유지)
-                        hospitals.sort(key=lambda h: "24시" not in h.name)
+                    if level == "응급":
+                        # 응급이면 '24시' 병원은 위로, '출장'(찾아가는 진료) 병원은 아래로. 나머지는 거리순 유지
+                        hospitals.sort(key=lambda h: ("출장" in h.name, "24시" not in h.name))
                     if not hospitals:
                         notice = f"반경 {FAR_RADIUS_KM:g}km 안에서 동물병원을 찾지 못했습니다. 가까운 동물병원에 전화로 문의해 주세요."
                     elif far:
