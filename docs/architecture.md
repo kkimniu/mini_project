@@ -22,10 +22,10 @@
 
 ## Claude 호출 설정
 
-- 모델: `claude-opus-5-5` (`.env`의 `CLAUDE_MODEL`로 바꿀 수 있음)
+- 모델: `claude-haiku-5-5` (`.env`의 `CLAUDE_MODEL`로 바꿀 수 있음)
 - adaptive thinking, effort `medium`
 - 마지막 답은 JSON 스키마로 고정: `level`, `answer`, `reasons`, `used_doc_ids`
-- 안전 분류기가 거절하면 서버가 다른 모델로 이어서 답하는 fallback 설정을 켰습니다.
+- 안전 분류기가 거절하면 "AI가 이 요청에 답하지 않았습니다."라고 안내합니다. (Haiku 5.5는 서버 fallback을 지원하지 않습니다)
 - 도구 호출은 최대 6번 주고받고 멈춥니다.
 
 ## 데이터베이스 테이블

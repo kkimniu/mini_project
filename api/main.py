@@ -30,14 +30,25 @@ def get_services() -> Services:
         log.warning("DATABASE_URL이 없어 메모리 저장소를 씁니다. 서버를 끄면 기록이 사라집니다.")
         repo = MemoryRepository()
 
-    import anthropic
+    # 키가 없어도 서버는 켜집니다. 응급 규칙 상담과 프로필·기록 API는 키 없이 동작합니다.
+    client = None
+    if st.anthropic_api_key:
+        import anthropic
 
-    client = anthropic.Anthropic()  # ANTHROPIC_API_KEY를 읽습니다.
+        client = anthropic.Anthropic(api_key=st.anthropic_api_key)
+    else:
+        log.warning("ANTHROPIC_API_KEY가 없습니다. AI 상담은 꺼지고 응급 규칙 상담만 동작합니다.")
+
+    def agent(message, tools):
+        if client is None:
+            raise AgentError("AI 상담을 쓸 수 없습니다. 서버에 ANTHROPIC_API_KEY가 설정되지 않았습니다.", 503)
+        return run_agent(client, st.claude_model, message, tools)
+
     geocoder = KakaoGeocoder(st.kakao_rest_api_key) if st.kakao_rest_api_key else None
     return Services(
         repo=repo,
         embedder=BGEM3Embedder(st.embedding_model),
-        agent=lambda message, tools: run_agent(client, st.claude_model, message, tools),
+        agent=agent,
         find_location=geocoder.find_location if geocoder else None,
         rag_top_k=st.rag_top_k,
         rag_min_score=st.rag_min_score,
@@ -79,4 +90,4 @@ def post_consult(req: ConsultIn, s: Services = Depends(get_services)) -> Consult
     except DogNotFound:
         raise HTTPException(404, "강아지를 찾을 수 없습니다.")
     except AgentError as e:
-        raise HTTPException(502, f"AI 상담에 실패했습니다: {e}")
+        raise HTTPException(e.status_code, e.message)
