@@ -29,3 +29,15 @@ def test_blank_inputs_are_rejected(services):
         assert c.post("/dogs", json={"name": "  보리 "}).json()["name"] == "보리"
     finally:
         app.dependency_overrides.clear()
+
+
+def test_records_limit(services):
+    app.dependency_overrides[get_services] = lambda: services
+    try:
+        c = TestClient(app)
+        for _ in range(3):
+            c.post("/consult", json={"dog_id": 1, "message": "포도를 먹었어요"})
+        assert len(c.get("/dogs/1/records").json()) == 3
+        assert len(c.get("/dogs/1/records", params={"limit": 2}).json()) == 2
+    finally:
+        app.dependency_overrides.clear()

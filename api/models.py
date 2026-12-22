@@ -85,3 +85,4 @@ class Record(BaseModel):
 class ConsultOut(Record):
     disclaimer: str = DISCLAIMER
     notice: str | None = None
+    location_label: str | None = None  # 병원을 찾은 기준 위치 (카카오가 찾은 주소)

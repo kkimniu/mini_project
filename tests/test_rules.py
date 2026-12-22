@@ -133,3 +133,24 @@ def test_dog_name_is_not_emergency_keyword():
     # 이름을 지워도 진짜 응급은 그대로 잡습니다.
     assert rules.check_emergency("포도가 포도를 먹었어요", dog_name="포도").name == "포도·건포도 섭취"
     assert rules.check_emergency("코코가 코코아를 핥았어요", dog_name="코코").name == "초콜릿 섭취"
+
+
+def test_emergency_without_particles():
+    cases = {
+        "진통제 먹었어요": "사람 약 섭취", "알약 삼켰어요": "사람 약 섭취",
+        "세제 먹었어요": "세제·락스 섭취", "술 마셨어요": "술·알코올 섭취",
+        "숨 못 쉬어요": "호흡 곤란", "숨을 잘 못 쉬어요": "호흡 곤란", "잇몸이 하얘요": "호흡 곤란",
+        "소변 못 봐요": "소변을 못 봄", "못 일어나요": "의식 저하",
+        "피 토했어요": "피를 토하거나 많은 혈변", "뼈가 목에 걸린 것 같아요": "목막힘·질식",
+        "전선 씹었어요": "감전·화상·물에 빠짐", "벌한테 쏘였어요": "벌·뱀에 물림",
+        "뱀한테 물렸어요": "벌·뱀에 물림", "피가 안 멈춰요": "출혈이 멈추지 않음",
+    }
+    for text, name in cases.items():
+        rule = rules.check_emergency(text)
+        assert rule is not None and rule.name == name, text
+
+
+def test_wider_patterns_do_not_catch_everyday_sentences():
+    for text in ["소변을 못 가려요", "오줌을 못 참아요", "차를 치웠어요", "목에 목걸이를 걸었어요",
+                 "술래잡기하다 넘어졌어요", "노란 거품을 토했어요", "벌써 토했어요", "숨이 가빠요"]:
+        assert rules.check_emergency(text) is None, text

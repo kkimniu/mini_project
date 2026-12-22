@@ -23,6 +23,7 @@ NO_LOCATION_NOTICE = "위치를 입력하면 근처 동물병원을 찾아 드�
 NO_KAKAO_NOTICE = "위치 검색 설정(카카오 키)이 없어 병원 안내를 할 수 없습니다. 가까운 동물병원에 직접 문의해 주세요."
 KAKAO_FAIL_NOTICE = "병원 안내를 가져오지 못했습니다. 가까운 동물병원에 직접 문의해 주세요."
 HOSPITAL_NOTICE = "영업시간 정보가 없습니다. 방문 전에 꼭 전화로 확인해 주세요."
+NOT_SAVED_REASON = "강아지 증상과 관계없는 질문이라 증상 기록에 남기지 않았습니다."
 
 
 class DogNotFound(LookupError):
@@ -74,6 +75,7 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
     symptoms = rules.extract_symptoms(req.message)
     rule = rules.check_emergency(req.message, dog.name)
     sources: list[Source] = []
+    related = True
 
     if rule:
         # 1. 응급 규칙: AI를 거치지 않습니다.
@@ -90,6 +92,7 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
         }
         result = s.agent(req.message, tools)
         level, answer, reasons = result.level, result.answer, list(result.reasons)
+        related = result.related
         # 출처는 AI가 쓴 글이 아니라, 실제로 검색된 자료에서 코드가 붙입니다.
         # AI가 근거로 고른 자료만 보여 줍니다. 고른 것이 없으면 표시하지 않습니다.
         cited = [i for i in result.used_doc_ids if i in result.retrieved_docs]
@@ -102,15 +105,18 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
 
     reasons.append(f"강아지 정보: {dog_summary(dog)}")
 
-    # 3. 반복 규칙
-    recent = s.repo.records_since(dog.id, now - rules.REPEAT_WINDOW)
-    level, repeat_reason = rules.apply_repeat_rule(
-        level, symptoms, [(r.created_at, r.symptoms) for r in recent], now)
-    if repeat_reason:
-        reasons.append(repeat_reason)
+    # 3. 반복 규칙 (관계없는 질문에는 적용하지 않습니다)
+    if related:
+        recent = s.repo.records_since(dog.id, now - rules.REPEAT_WINDOW)
+        level, repeat_reason = rules.apply_repeat_rule(
+            level, symptoms, [(r.created_at, r.symptoms) for r in recent], now)
+        if repeat_reason:
+            reasons.append(repeat_reason)
+    else:
+        reasons.append(NOT_SAVED_REASON)
 
     # 4. 근처 동물병원
-    hospitals, notice = [], None
+    hospitals, notice, location_label = [], None, None
     if level in ("응급", "주의"):
         if not req.location:
             notice = NO_LOCATION_NOTICE
@@ -124,6 +130,7 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
                 place, notice = None, f"{e.message} {KAKAO_FAIL_NOTICE}"
             else:
                 if place:
+                    location_label = place.get("label")
                     hospitals = search_hospitals(s.repo, place["lat"], place["lon"])
                     if level == "응급":  # 응급이면 이름에 "24시"가 있는 병원을 위로 (나머지는 거리순 유지)
                         hospitals.sort(key=lambda h: "24시" not in h.name)
@@ -131,10 +138,11 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
                 else:
                     notice = "입력한 위치를 찾지 못했습니다. 주소나 역 이름으로 다시 입력해 주세요."
 
-    # 5. 기록 저장
-    saved = s.repo.save_record(Record(
+    # 5. 기록 저장 (관계없는 질문은 저장하지 않습니다)
+    record = Record(
         dog_id=dog.id, created_at=now, message=req.message, symptoms=symptoms,
         level=level, answer=answer, reasons=reasons, sources=sources,
         hospitals=hospitals, rule=rule.name if rule else None,
-    ))
-    return ConsultOut(**saved.model_dump(), notice=notice)
+    )
+    saved = s.repo.save_record(record) if related else record
+    return ConsultOut(**saved.model_dump(), notice=notice, location_label=location_label)

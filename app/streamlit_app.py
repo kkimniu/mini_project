@@ -97,10 +97,12 @@ def show_sources(sources: list[dict]) -> None:
                 st.caption(md(s["snippet"]))
 
 
-def show_hospitals(hospitals: list[dict]) -> None:
+def show_hospitals(hospitals: list[dict], location_label: str | None = None) -> None:
     if not hospitals:
         return
     st.subheader("근처 동물병원")
+    if location_label:
+        st.caption(f"기준 위치: {md(location_label)} · 다른 곳이면 왼쪽 '내 위치'를 더 자세히 적어 주세요.")
     st.map(pd.DataFrame(hospitals)[["lat", "lon"]], size=40)
     for i, h in enumerate(hospitals, 1):
         p = h.get("phone")
@@ -115,14 +117,14 @@ def show_result(r: dict) -> None:
     icon, _, guide = LEVELS[r["level"]]
     LEVEL_BOX[r["level"]](f"### {icon} 응급도: {r['level']}\n{guide}")
     if r["level"] == "응급":  # 응급이면 병원 목록과 위치 안내를 다른 안내보다 먼저 보여 줍니다.
-        show_hospitals(r["hospitals"])
+        show_hospitals(r["hospitals"], r.get("location_label"))
         if r.get("notice"):
             st.info(r["notice"], icon="📞")
     st.markdown(md(r["answer"]).replace("\n", "  \n"))  # 줄바꿈 유지
     show_reasons(r["reasons"], r.get("rule"))
     show_sources(r["sources"])
     if r["level"] != "응급":
-        show_hospitals(r["hospitals"])
+        show_hospitals(r["hospitals"], r.get("location_label"))
     if r.get("notice") and r["level"] != "응급":
         st.info(r["notice"], icon="📞")
     st.caption(r["disclaimer"])
@@ -137,10 +139,11 @@ def register_form(first: bool) -> None:
         name = st.text_input("이름 (필수)", max_chars=50)
         breed = st.text_input("견종")
         c1, c2 = st.columns(2)
-        age = c1.number_input("나이(살)", 0.0, 30.0, 3.0, 0.5)
-        weight = c2.number_input("체중(kg)", 0.1, 100.0, 5.0, 0.1)
-        sex = c1.selectbox("성별", ["수컷", "암컷"])
-        neutered = c2.checkbox("중성화를 했습니다")
+        # 모르는 칸은 비워 두면 저장하지 않습니다. 임의 값이 AI 판단에 쓰이지 않게 하기 위해서입니다.
+        age = c1.number_input("나이(살)", 0.0, 30.0, None, 0.5, placeholder="모름")
+        weight = c2.number_input("체중(kg)", 0.1, 100.0, None, 0.1, placeholder="모름")
+        sex = c1.selectbox("성별", ["수컷", "암컷"], index=None, placeholder="모름")
+        neutered = c2.selectbox("중성화", ["했음", "안 했음"], index=None, placeholder="모름")
         conditions = st.text_input("지병 (없으면 비워 두세요)", max_chars=500)
         submitted = st.form_submit_button("등록", type="primary")
     if submitted:
@@ -149,10 +152,11 @@ def register_form(first: bool) -> None:
             return
         new = api("POST", "/dogs", json=dict(
             name=name.strip(), breed=breed.strip() or None, age_years=age, weight_kg=weight,
-            sex=sex, neutered=neutered, conditions=conditions.strip() or None))
-        st.session_state["dog_id"] = new["id"]
+            sex=sex, neutered=None if neutered is None else neutered == "했음",
+            conditions=conditions.strip() or None))
+        # 사이드바 위젯이 이미 그려진 뒤라 바로 바꾸면 오류가 납니다. 다음 실행 때 위젯보다 먼저 바꿉니다.
+        st.session_state["next"] = {"dog_id": new["id"], "page": "증상 상담"}
         st.session_state["flash"] = f"{new['name']}을(를) 등록했습니다. 증상을 상담해 보세요."
-        st.session_state["page"] = "증상 상담"
         st.rerun()
 
 
@@ -189,7 +193,7 @@ def consult_page(dog: dict) -> None:
 def records_page(dog: dict) -> None:
     st.subheader(f"{dog['name']}의 증상 기록")
     st.caption("병원에 가면 이 화면을 수의사에게 보여 주세요. 시간은 한국 시간입니다.")
-    records = api("GET", f"/dogs/{dog['id']}/records")
+    records = api("GET", f"/dogs/{dog['id']}/records", params={"limit": 1000})
     if not records:
         st.info("아직 기록이 없습니다. '증상 상담'에서 상담하면 자동으로 쌓입니다.")
         return
@@ -239,6 +243,7 @@ if not dogs:
     register_form(first=True)
     st.stop()
 
+st.session_state.update(st.session_state.pop("next", {}))  # 강아지 등록 직후: 새 강아지, 상담 화면으로
 st.sidebar.radio("메뉴", ["증상 상담", "증상 기록", "강아지 등록"], key="page")
 ids = [d["id"] for d in dogs]
 if st.session_state.get("dog_id") not in ids:

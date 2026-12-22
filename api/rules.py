@@ -28,32 +28,41 @@ EMERGENCY_ADVICE = (
 @dataclass(frozen=True)
 class EmergencyRule:
     name: str
-    keywords: tuple[str, ...]
+    keywords: tuple[str, ...]  # 정규식. 띄어쓰기와 문장부호를 지운 글에서 찾습니다.
 
+
+# 조사와 '잘', '좀'은 있어도 없어도 되게 합니다. 예: '진통제를 먹었어요', '진통제 먹었어요' 둘 다 잡음
+_P = "(?:을|를|이|가|은|는|도|에|에서|한테|에게)?"
+_A = "(?:잘|좀|제대로|계속)?"
 
 EMERGENCY_RULES: tuple[EmergencyRule, ...] = (
     EmergencyRule("초콜릿 섭취", ("초콜릿", "초콜렛", "초코렛", "초코파이", "초코과자", "초코쿠키", "코코아")),
-    EmergencyRule("포도·건포도 섭취", ("포도", "건포도")),
+    EmergencyRule("포도·건포도 섭취", ("포도",)),
     EmergencyRule("자일리톨 섭취", ("자일리톨", "무설탕껌")),
     EmergencyRule("양파·마늘 섭취", ("양파", "마늘")),
-    EmergencyRule("마카다미아 섭취", ("마카다미아", "마카다미")),
-    EmergencyRule("술·알코올 섭취", ("알코올", "술을마", "술을핥", "맥주를마", "소주를마", "와인을마")),
-    EmergencyRule("사람 약 섭취", ("사람약", "알약을먹", "알약을삼", "진통제를먹", "감기약을먹", "약을잘못먹")),
+    EmergencyRule("마카다미아 섭취", ("마카다미",)),
+    EmergencyRule("술·알코올 섭취", ("알코올", f"(?:술|맥주|소주|와인){_P}{_A}(?:마시|마셨|마셔|핥|먹)")),
+    EmergencyRule("사람 약 섭취", ("사람약", f"(?:알약|진통제|감기약){_P}{_A}(?:먹|삼키|삼켰|삼켜|씹)",
+                                f"약{_P}잘못먹")),
     EmergencyRule("쥐약·살충제·부동액 섭취", ("쥐약", "살충제", "농약", "부동액")),
-    EmergencyRule("세제·락스 섭취", ("락스", "표백제", "세제를먹", "세제를마", "세제를핥")),
+    EmergencyRule("세제·락스 섭취", ("락스", "표백제", f"세제{_P}{_A}(?:먹|마시|마셨|마셔|핥)")),
     EmergencyRule("경련·발작", ("경련", "발작")),
-    EmergencyRule("호흡 곤란", ("숨을못", "숨쉬기힘", "호흡곤란", "숨을안쉬", "숨이안쉬", "혀가파랗", "잇몸이파랗", "잇몸이하얗")),
-    EmergencyRule("의식 저하", ("의식이없", "의식을잃", "쓰러졌", "일어나지못", "기절")),
-    EmergencyRule("피를 토하거나 많은 혈변", ("피를토", "토에피", "피가섞인토", "혈변", "피똥")),
-    EmergencyRule("출혈이 멈추지 않음", ("피가멈추지", "피가안멈", "출혈이멈추지", "출혈이안멈")),
-    EmergencyRule("헛구역질과 배 부풂", ("배가부풀", "배가빵빵", "헛구역질만")),
-    EmergencyRule("소변을 못 봄", ("소변을못", "오줌을못", "소변이안나")),
-    EmergencyRule("사고·추락", ("교통사고", "차에치", "높은곳에서떨어", "계단에서떨어", "추락")),
-    EmergencyRule("목막힘·질식", ("목에걸려", "목에걸렸", "질식")),
-    EmergencyRule("감전·화상·물에 빠짐", ("감전", "전선을깨", "전선을씹", "화상을입", "물에빠져", "익사")),
-    EmergencyRule("벌·뱀에 물림", ("벌에쏘", "뱀에물", "뱀이물")),
+    EmergencyRule("호흡 곤란", (f"숨{_P}{_A}(?:못|안)쉬", f"숨쉬기{_P}{_A}힘", "호흡곤란",
+                             f"(?:혀|잇몸){_P}(?:파랗|파래|파란)", f"잇몸{_P}(?:하얗|하얘|하얀)")),
+    EmergencyRule("의식 저하", (f"의식{_P}(?:없|잃)", "쓰러졌", "쓰러져", "일어나지못", "못일어나", "기절")),
+    EmergencyRule("피를 토하거나 많은 혈변", (f"피{_P}토(?:했|해|하|함)", "토(?:에|에서)피", "피가섞인토",
+                                           "혈변", "피똥")),
+    EmergencyRule("출혈이 멈추지 않음", (f"(?:피|출혈){_P}{_A}(?:멈추지|멈추질|안멈)",)),
+    EmergencyRule("헛구역질과 배 부풂", (f"배{_P}(?:부풀|부푼|빵빵)", "헛구역질만")),
+    # '소변을 못 가려요'(배변 훈련), '오줌을 못 참아요'는 응급이 아니라 뺍니다.
+    EmergencyRule("소변을 못 봄", (f"(?:소변|오줌){_P}{_A}못(?!가리|가려|참)", f"(?:소변|오줌){_P}안나")),
+    EmergencyRule("사고·추락", ("교통사고", f"차{_P}치(?:였|여|임|인)", "높은곳에서떨어", "계단에서떨어", "추락")),
+    EmergencyRule("목막힘·질식", ("목에(?:뭐가|뭔가|무언가|뼈가|가시가|이물질이)?걸(?:려|렸|린)", "질식")),
+    EmergencyRule("감전·화상·물에 빠짐", ("감전", f"전선{_P}{_A}(?:깨|씹|물)", f"화상{_P}입", "물에빠", "익사")),
+    EmergencyRule("벌·뱀에 물림", ("벌(?:에|한테|에게)?(?:쏘|쐬)", "뱀(?:에|한테|에게|이)?물")),
     EmergencyRule("열사병 의심", ("열사병",)),
 )
+_EMERGENCY_RE = [(rule, re.compile("|".join(rule.keywords))) for rule in EMERGENCY_RULES]
 
 # 키워드가 들어 있어도 위험과 상관없는 말입니다. 검사 전에 지웁니다.
 EMERGENCY_IGNORE: tuple[str, ...] = ("처방약", "처방받은약", "포도당", "청포도맛", "포도맛",
@@ -118,8 +127,8 @@ def check_emergency(text: str, dog_name: str | None = None) -> EmergencyRule | N
         norm = re.sub(re.escape(name) + "(?:" + "|".join(_NAME_PARTICLES) + ")", "", norm)
     for word in EMERGENCY_IGNORE:
         norm = norm.replace(word, "")
-    for rule in EMERGENCY_RULES:
-        if any(k in norm for k in rule.keywords):
+    for rule, pattern in _EMERGENCY_RE:
+        if pattern.search(norm):
             return rule
     return None
 

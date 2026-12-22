@@ -82,3 +82,37 @@ def test_sources_only_from_docs_ai_cited(services):
     services.agent = agent_citing_nothing
     out = consult(ConsultIn(dog_id=1, message="노란 토를 했어요"), services, NOW)
     assert out.sources == []
+
+
+def test_unrelated_question_is_not_saved(services, repo):
+    real = services.agent
+
+    def agent_unrelated(message, tools):
+        r = real(message, tools)
+        r.related = False
+        return r
+
+    services.agent = agent_unrelated
+    out = consult(ConsultIn(dog_id=1, message="오늘 날씨 어때요?"), services, NOW)
+    assert out.id is None and repo.list_records(1) == []
+    assert "기록에 남기지 않았습니다" in out.reasons[-1]
+
+
+def test_unrelated_vomit_question_skips_repeat_rule(services, repo):
+    for i in (2, 1):
+        consult(ConsultIn(dog_id=1, message="노란 토를 했어요"), services, NOW - timedelta(days=i))
+    real = services.agent
+
+    def agent_unrelated(message, tools):
+        r = real(message, tools)
+        r.related = False
+        return r
+
+    services.agent = agent_unrelated
+    out = consult(ConsultIn(dog_id=1, message="고양이가 토했어요"), services, NOW)
+    assert out.level == "관찰"  # 강아지 구토 2번과 합쳐 세지 않음
+
+
+def test_location_label_is_returned(services):
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="강남역"), services, NOW)
+    assert out.location_label == "강남역"

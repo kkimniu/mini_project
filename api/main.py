@@ -6,7 +6,7 @@
 import logging
 from functools import lru_cache
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
 
 from .agent import AgentError, run_agent
 from .config import get_settings
@@ -79,8 +79,9 @@ def get_dog(dog_id: int, s: Services = Depends(get_services)) -> Dog:
 
 
 @app.get("/dogs/{dog_id}/records", response_model=list[Record])
-def list_records(dog_id: int, s: Services = Depends(get_services)) -> list[Record]:
-    return s.repo.list_records(dog_id)
+def list_records(dog_id: int, limit: int = Query(50, ge=1, le=1000),
+                 s: Services = Depends(get_services)) -> list[Record]:
+    return s.repo.list_records(dog_id, limit)
 
 
 @app.post("/consult", response_model=ConsultOut)
