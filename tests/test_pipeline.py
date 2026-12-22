@@ -18,6 +18,18 @@ def test_emergency_skips_ai_and_finds_hospitals(services):
     assert "방문 전에 꼭 전화" in out.notice
 
 
+def test_emergency_puts_24h_hospital_first(services, repo):
+    repo.add_hospital("24시동물병원", "서울 강남구", None, 37.5100, 127.0400)  # 더 멀리 있음
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="강남역"), services, NOW)
+    assert [h.name for h in out.hospitals] == ["24시동물병원", "가까운동물병원"]
+
+
+def test_caution_keeps_distance_order(services, repo):
+    repo.add_hospital("24시동물병원", "서울 강남구", None, 37.5100, 127.0400)
+    services.agent.level = "주의"
+    out = consult(ConsultIn(dog_id=1, message="귀를 긁어요", location="강남역"), services, NOW)
+    assert [h.name for h in out.hospitals] == ["가까운동물병원", "24시동물병원"]
+
 def test_normal_consult_uses_ai_and_code_attached_sources(services):
     out = consult(ConsultIn(dog_id=1, message="노란 토를 했어요"), services, NOW)
     assert out.level == "관찰"

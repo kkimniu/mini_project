@@ -109,10 +109,13 @@ def show_hospitals(hospitals: list[dict]) -> None:
 def show_result(r: dict) -> None:
     icon, _, guide = LEVELS[r["level"]]
     LEVEL_BOX[r["level"]](f"### {icon} 응급도: {r['level']}\n{guide}")
+    if r["level"] == "응급":  # 응급이면 병원 목록을 안내보다 먼저 보여 줍니다.
+        show_hospitals(r["hospitals"])
     st.markdown(r["answer"].replace("\n", "  \n"))  # 줄바꿈 유지
     show_reasons(r["reasons"], r.get("rule"))
     show_sources(r["sources"])
-    show_hospitals(r["hospitals"])
+    if r["level"] != "응급":
+        show_hospitals(r["hospitals"])
     if r.get("notice"):
         st.info(r["notice"], icon="📞")
     st.caption(r["disclaimer"])
