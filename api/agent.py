@@ -36,6 +36,8 @@ SYSTEM_PROMPT = """당신은 '병원갈까'의 반려견 건강 상담 도우미
 
 마지막 답은 정해진 JSON 형식으로만 씁니다.
 reasons에는 판정 이유를 짧은 문장으로 2~4개 적습니다.
+- 이유는 고른 응급도 하나와 맞게 씁니다. 다른 응급도와 비교하거나 "낮추지 않았다"처럼 쓰지 않습니다.
+- 자료를 찾지 못했다는 내용은 answer에만 쓰고 reasons에는 쓰지 않습니다. (프로그램이 따로 붙입니다)
 used_doc_ids에는 실제로 근거로 쓴 자료의 doc_id만 적습니다."""
 
 TOOLS = [
@@ -129,7 +131,7 @@ def run_agent(client, model: str, message: str, tools: dict[str, ToolFn]) -> Age
 
     for _ in range(MAX_TURNS):
         try:
-            response = client.beta.messages.create(
+            response = client.messages.create(
                 model=model,
                 max_tokens=16000,
                 system=SYSTEM_PROMPT,
@@ -140,9 +142,6 @@ def run_agent(client, model: str, message: str, tools: dict[str, ToolFn]) -> Age
                     "effort": "medium",
                     "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA},
                 },
-                # 안전 분류기가 요청을 거절하면 서버가 다른 모델로 이어서 답하게 합니다.
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
             )
         except anthropic.APIError as e:
             raise translate_api_error(e) from e

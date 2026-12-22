@@ -43,7 +43,7 @@ def test_run_agent_wraps_sdk_error():
     def boom(**_):
         raise status_error(anthropic.RateLimitError, 429)
 
-    client = NS(beta=NS(messages=NS(create=boom)))
+    client = NS(messages=NS(create=boom))
     with pytest.raises(AgentError) as e:
         run_agent(client, "m", "x", {})
     assert e.value.status_code == 429
@@ -51,7 +51,7 @@ def test_run_agent_wraps_sdk_error():
 
 def test_bad_json_is_agent_error():
     resp = NS(stop_reason="end_turn", content=[NS(type="text", text="JSON 아님")])
-    client = NS(beta=NS(messages=NS(create=lambda **_: resp)))
+    client = NS(messages=NS(create=lambda **_: resp))
     with pytest.raises(AgentError):
         run_agent(client, "m", "x", {})
 

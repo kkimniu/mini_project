@@ -1,169 +1,155 @@
 # Windows 설치 가이드
 
 Docker 없이 Windows PC에 직접 설치하는 방법입니다.
+아래는 실제 PC에서 해 보고 성공한 순서입니다. (2026-12-22)
 
-- 대상 PC: Windows, i7-6700, RAM 16GB, GTX 1060 3GB
-- 명령은 별말이 없으면 **PowerShell**에서 실행합니다.
-- "확인 필요"라고 적은 곳은 공식 문서를 직접 읽고 맞춰야 합니다. 버전 번호를 임의로 정하지 않았습니다.
+- 확인한 PC: Windows 10 Pro, i7-6700, RAM 16GB, GTX 1060 3GB (드라이버 560.94)
+- 명령은 별말이 없으면 **Git Bash**에서 실행합니다. PowerShell 명령은 따로 표시합니다.
+- 관리자 권한과 Visual Studio Build Tools는 필요 없습니다.
 
 ## 1. 준비물
 
-| 프로그램 | 용도 | 받는 곳 |
+| 프로그램 | 용도 | 확인한 버전 |
 |---|---|---|
-| Python | 서버와 화면 | python.org (버전은 확인 필요: `requirements.txt`의 패키지가 지원하는 버전) |
-| Git | 소스 내려받기, pgvector 소스 받기 | git-scm.com |
-| PostgreSQL 16 | 데이터베이스 | postgresql.org의 Windows 설치 프로그램 |
-| Visual Studio Build Tools | pgvector 빌드용 C++ 도구 | Microsoft 공식 사이트 |
-| NVIDIA 드라이버 | GPU 임베딩 | NVIDIA 공식 사이트 |
+| Git | 소스 내려받기 | Git for Windows |
+| uv | Python 3.12와 가상환경 | uv가 Python 3.12.16을 내려받음 |
+| Anaconda (또는 Miniconda) | PostgreSQL 16과 pgvector 설치 | conda-forge 패키지 사용 |
+| NVIDIA 드라이버 | GPU 임베딩 | 560.94 |
 
 ## 2. 소스 받고 가상환경 만들기
 
-```powershell
-git clone <저장소 주소>
-cd <저장소 폴더>
-python -m venv .venv
-.venv\Scripts\Activate.ps1
+```bash
+git clone https://github.com/kkimniu/mini_project.git
+cd mini_project
+git checkout claude/skeleton-1797838532
+uv venv --python 3.12 .venv
 ```
 
-스크립트 실행이 막혀 있다는 오류가 나면 PowerShell 대신 명령 프롬프트(cmd)에서 `.venv\Scripts\activate`를 씁니다.
+- Python은 3.12를 씁니다. PC에 3.14가 있어도 uv가 3.12를 따로 받습니다.
+- 가상환경 켜기: Git Bash는 `source .venv/Scripts/activate`, PowerShell은 `.venv\Scripts\Activate.ps1`입니다.
 
-## 3. PyTorch (CUDA 버전) 설치
+## 3. 패키지 설치 (GPU용 PyTorch 먼저)
 
-`requirements.txt`의 `torch`는 CUDA 없는 버전이 깔릴 수 있습니다.
-**GPU용 PyTorch를 먼저 설치한 뒤** 나머지 패키지를 설치합니다.
+`requirements.txt`의 `torch`만 설치하면 CUDA 없는 버전이 깔릴 수 있습니다.
+그래서 GPU용 PyTorch를 먼저 설치합니다.
 
-1. PyTorch 공식 사이트(pytorch.org)의 "Get Started" 표에서 Windows, Pip, Python, CUDA 버전을 고릅니다.
-2. 표가 알려 주는 `pip install` 명령을 그대로 실행합니다.
-   - 이 문서를 쓸 때 사이트에 접속하지 못해 명령과 CUDA 버전을 적지 않았습니다. (확인 필요)
-3. GTX 1060은 오래된 GPU(Pascal)입니다. 최신 PyTorch의 CUDA 빌드가 이 GPU를 지원하는지 공식 문서에서 확인하세요. (확인 필요)
-   지원하지 않으면 아래 확인에서 `False`가 나오거나 실행 중 오류가 납니다. 그때는 CPU로도 돌아갑니다. (느립니다)
-
-설치가 끝나면 GPU가 잡히는지 확인합니다.
-
-```powershell
-python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+```bash
+uv pip install --python .venv/Scripts/python.exe torch --index-url https://download.pytorch.org/whl/cu126
+uv pip install --python .venv/Scripts/python.exe -r requirements.txt
 ```
 
-`True`가 나오면 성공입니다. `False`면 NVIDIA 드라이버와 설치한 PyTorch의 CUDA 버전을 확인합니다.
+GPU 확인:
 
-참고:
-
-- VRAM이 3GB라서 BGE-M3 모델이 넉넉하지 않을 수 있습니다. 코드는 GPU에서 fp16으로 올립니다. 메모리 부족 오류가 나면 알려 주세요. (실제 사용량은 확인 필요)
-- 처음 실행할 때 BGE-M3 모델을 내려받으므로 시간이 걸립니다.
-
-이어서 나머지 패키지를 설치합니다.
-
-```powershell
-pip install -r requirements.txt
+```bash
+.venv/Scripts/python.exe -c "import torch; print(torch.__version__, torch.cuda.is_available())"
 ```
 
-이미 설치한 CUDA용 torch를 `requirements.txt`가 덮어쓰는지 설치 뒤에 `torch.cuda.is_available()`를 다시 확인합니다.
+결과:
 
-## 4. PostgreSQL 16 설치
+- `2.14.1+cu126 True`가 나왔습니다. 뒤 명령이 CUDA 버전 torch를 덮어쓰지 않았습니다.
+- CUDA 12.6 빌드는 GTX 1060(sm_61)을 지원합니다.
+- BGE-M3는 GPU 메모리를 최대 약 2.6GB 썼습니다. 3GB 안에 들어가지만 여유가 작습니다. 다른 GPU 프로그램은 꺼 두는 것이 좋습니다.
+- 처음 상담할 때 BGE-M3(약 2GB)를 내려받아서 오래 걸립니다. 두 번째부터는 빨라집니다.
+- 내려받을 때 "symlinks" 경고가 나와도 동작에는 문제없습니다.
 
-1. PostgreSQL 공식 사이트에서 16 버전 Windows 설치 프로그램을 받아 실행합니다.
-2. 설치 중 `postgres` 사용자 비밀번호를 정하고 적어 둡니다. 포트는 기본값 5432를 씁니다.
-3. 설치 뒤 설치 폴더(기본값은 `C:\Program Files\PostgreSQL\16`)를 기억해 둡니다. 다음 단계에서 씁니다.
+## 4. PostgreSQL 16 + pgvector 설치 (conda)
 
-## 5. pgvector 설치 (Windows 빌드)
-
-아래는 pgvector 공식 README의 Windows 방법입니다.
-최신 내용은 pgvector 저장소의 README(Installation > Windows)에서 다시 확인하세요.
-
-1. Visual Studio Build Tools를 설치하고, 작업 로드에서 **C++를 사용한 데스크톱 개발**(C++ 지원)을 고릅니다.
-   - 공식 README는 "Visual Studio의 C++ 지원"이 필요하다고 안내합니다. 작업 로드 이름은 설치 화면에서 확인하세요. (확인 필요)
-2. 시작 메뉴에서 **x64 Native Tools Command Prompt for VS**를 **관리자 권한으로** 실행합니다.
-3. 아래 명령을 실행합니다. (cmd 문법입니다)
-
-```cmd
-set "PGROOT=C:\Program Files\PostgreSQL\16"
-cd %TEMP%
-git clone --branch v1.0.0 https://github.com/pgvector/pgvector.git
-cd pgvector
-nmake /F Makefile.win
-nmake /F Makefile.win install
-```
-
-- `PGROOT`는 4단계의 설치 폴더로 바꿉니다. 위 값은 PostgreSQL 16 기본 위치를 가정한 것입니다.
-- `v1.0.0`은 이 문서를 쓴 시점의 공식 README 예시입니다. README의 최신 태그를 확인해서 쓰세요. (확인 필요)
-- 공식 README가 알려 주는 문제 해결:
-  - `Cannot open include file: 'postgres.h'`가 나면 `PGROOT`가 맞는지 확인합니다.
-  - `error C2196: case value '4' already used`가 나면 x64 Native Tools 프롬프트인지 확인하고, `nmake /F Makefile.win clean` 뒤에 다시 합니다.
-  - `Access is denied`가 나면 관리자 권한으로 다시 실행합니다.
-
-## 6. 데이터베이스 만들기
-
-PostgreSQL의 `bin` 폴더(예: `C:\Program Files\PostgreSQL\16\bin`)가 PATH에 없으면 전체 경로로 실행합니다.
+conda-forge에 Windows용으로 미리 빌드된 PostgreSQL과 pgvector가 있습니다.
+그래서 pgvector를 직접 빌드할 필요가 없습니다. **PowerShell**에서 실행합니다.
 
 ```powershell
-psql -U postgres -c "CREATE DATABASE hospital_galkka;"
+& "$env:USERPROFILE\anaconda3\Scripts\conda.exe" create -p "$env:USERPROFILE\pg16" -c conda-forge --override-channels "postgresql=16" pgvector -y
 ```
 
-비밀번호를 물으면 4단계에서 정한 값을 입력합니다.
-`vector` 확장과 테이블은 서버가 처음 켜질 때 자동으로 만들어집니다. 확장을 먼저 확인하고 싶으면 아래를 실행합니다.
+확인한 버전: PostgreSQL 16.15, pgvector 0.8.6
+
+## 5. 데이터베이스 만들고 켜기
+
+**PowerShell**에서 실행합니다. `<비밀번호>`는 직접 정합니다.
 
 ```powershell
-psql -U postgres -d hospital_galkka -c "CREATE EXTENSION IF NOT EXISTS vector;"
+$bin = "$env:USERPROFILE\pg16\Library\bin"
+Set-Content -Path pw.txt -Value "<비밀번호>" -NoNewline
+& "$bin\initdb.exe" -D "$env:USERPROFILE\pgdata16" -U postgres -A scram-sha-256 --pwfile=pw.txt -E UTF8 --no-locale
+Remove-Item pw.txt
+& "$bin\pg_ctl.exe" -D "$env:USERPROFILE\pgdata16" -l "$env:USERPROFILE\pgdata16\server.log" -o "-c listen_addresses=localhost" start
+& "$bin\psql.exe" -h localhost -U postgres -c "CREATE DATABASE hospital_galkka;"
+& "$bin\psql.exe" -h localhost -U postgres -d hospital_galkka -c "CREATE EXTENSION IF NOT EXISTS vector;"
 ```
 
-오류가 없으면 pgvector가 제대로 설치된 것입니다.
+- 비밀번호를 물으면 위에서 정한 값을 입력합니다.
+- 테이블은 서버가 처음 켜질 때 자동으로 만들어집니다.
+- **Windows 서비스가 아니라서 PC를 다시 켜면 DB가 꺼져 있습니다.** 그때는 위의 `pg_ctl ... start` 한 줄만 다시 실행합니다.
+- 지우려면 `%USERPROFILE%\pg16`과 `%USERPROFILE%\pgdata16` 폴더를 지우면 됩니다.
 
-## 7. .env 채우기
+## 6. .env 채우기
 
-```powershell
-copy .env.example .env
+```bash
+cp .env.example .env
 ```
-
-메모장 등으로 `.env`를 열어 값을 채웁니다.
 
 | 항목 | 값 |
 |---|---|
 | `ANTHROPIC_API_KEY` | Claude API 키 (console.anthropic.com). 없으면 응급 규칙 상담과 기록 기능만 동작합니다. |
-| `DATABASE_URL` | `postgresql://postgres:<비밀번호>@localhost:5432/hospital_galkka` |
-| `KAKAO_REST_API_KEY` | 카카오 개발자 사이트의 REST API 키. 없으면 병원 안내만 빠집니다. |
+| `CLAUDE_MODEL` | `claude-haiku-5-5` (기본값) |
+| `DATABASE_URL` | `postgresql://postgres:<비밀번호>@localhost:5432/hospital_galkka`. 비우면 메모리 저장소를 씁니다. (서버를 끄면 기록이 사라짐) |
+| `KAKAO_REST_API_KEY` | 카카오 개발자 사이트의 REST API 키 |
 
-비밀번호에 `@`, `:`, `/` 같은 특수문자가 있으면 URL 인코딩이 필요합니다.
-`.env`는 깃허브에 올리지 않습니다.
+- 카카오 앱에서 **카카오맵 사용 설정을 켜야** 합니다. 끄면 `disabled OPEN_MAP_AND_LOCAL service` 오류가 나고 병원 안내만 빠집니다.
+- 비밀번호에 `@`, `:`, `/` 같은 특수문자가 있으면 URL 인코딩이 필요합니다.
+- `.env`는 깃허브에 올리지 않습니다.
+- `.env`를 편집기에 열어 둔 채 다른 곳에서 바꾸면, 편집기의 예전 내용을 저장할 때 덮어써집니다. 탭을 닫았다가 다시 여세요.
 
-## 8. 데이터 넣기
+## 7. 데모 데이터 넣기
 
-원본 파일을 `api/data/README.md`의 안내대로 내려받아 둡니다. (AI Hub는 승인이 필요합니다.)
-
-```powershell
-python -m api.scripts.ingest_aihub api/data/aihub --limit 3000
-python -m api.scripts.load_hospitals api/data/animal_hospitals.csv
+```bash
+.venv/Scripts/python.exe -m api.scripts.seed_demo
 ```
 
-첫 명령은 BGE-M3로 임베딩을 만들어서 오래 걸립니다. GPU가 잡혀 있으면 더 빠릅니다.
+강아지 2마리(콩이, 초코), 콩이의 구토 기록 2건, 강남역 근처 데모 병원 5곳이 들어갑니다.
+다시 넣으려면 `--reset`을 붙입니다.
+
+실제 데이터는 `api/data/README.md`의 안내대로 내려받은 뒤 넣습니다. (AI Hub는 승인이 필요합니다. 이 단계는 아직 해 보지 않았습니다.)
+
+```bash
+.venv/Scripts/python.exe -m api.scripts.ingest_aihub api/data/aihub --limit 3000
+.venv/Scripts/python.exe -m api.scripts.load_hospitals api/data/animal_hospitals.csv
+```
+
+## 8. 테스트
+
+```bash
+.venv/Scripts/python.exe -m pytest -q
+```
+
+PostgreSQL 테스트까지 돌리려면 테스트용 DB(예: `hg_test`, `vector` 확장 포함)를 만들고 `TEST_DATABASE_URL`에 주소를 넣습니다. 이 PC에서는 51개가 모두 통과했습니다.
 
 ## 9. 서버 두 개 실행
 
-터미널을 두 개 엽니다. 둘 다 가상환경을 켠 상태에서 실행합니다.
+터미널을 두 개 엽니다.
 
 **터미널 1: AI 서버**
 
-```powershell
-.venv\Scripts\Activate.ps1
-uvicorn api.main:app --reload
+```bash
+.venv/Scripts/python.exe -m uvicorn api.main:app
 ```
 
 브라우저에서 `http://localhost:8000/health`를 열어 `{"status":"ok"}`가 나오는지 확인합니다.
 
 **터미널 2: 화면**
 
-```powershell
-.venv\Scripts\Activate.ps1
-streamlit run app/streamlit_app.py
+```bash
+.venv/Scripts/python.exe -m streamlit run app/streamlit_app.py
 ```
 
-브라우저에 화면이 열립니다. AI 서버를 먼저 켜야 합니다.
+브라우저에서 `http://localhost:8501`을 엽니다. AI 서버를 먼저 켜야 합니다.
 
 ## 10. 문제가 생기면
 
 | 증상 | 확인할 것 |
 |---|---|
-| `torch.cuda.is_available()`이 `False` | NVIDIA 드라이버, PyTorch의 CUDA 빌드가 GPU를 지원하는지 (3단계) |
-| `CREATE EXTENSION vector` 오류 | pgvector 빌드·설치가 끝났는지, `PGROOT`가 맞는지 (5단계) |
-| 서버가 DB에 연결하지 못함 | PostgreSQL 서비스가 켜져 있는지, `DATABASE_URL`의 비밀번호 |
+| `torch.cuda.is_available()`이 `False` | NVIDIA 드라이버, cu126 주소로 torch를 설치했는지 (3단계) |
+| 서버가 `Connection refused`로 멈춤 | DB가 켜져 있는지 (`pg_ctl ... start`), `DATABASE_URL` |
 | 상담이 503 오류 | `.env`의 `ANTHROPIC_API_KEY`, 서버를 다시 켰는지 |
-| 병원 안내만 빠짐 | `.env`의 `KAKAO_REST_API_KEY` |
+| 병원 안내만 빠짐 | `KAKAO_REST_API_KEY`, 카카오맵 사용 설정 (6단계) |
+| 첫 상담이 몇 분 걸림 | BGE-M3를 내려받는 중입니다. 두 번째부터 빨라집니다. |

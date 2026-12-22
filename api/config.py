@@ -22,7 +22,7 @@ class Settings:
 def get_settings() -> Settings:
     return Settings(
         anthropic_api_key=os.getenv("ANTHROPIC_API_KEY") or None,
-        claude_model=os.getenv("CLAUDE_MODEL", "claude-opus-5-5"),
+        claude_model=os.getenv("CLAUDE_MODEL", "claude-haiku-5-5"),
         database_url=os.getenv("DATABASE_URL") or None,
         kakao_rest_api_key=os.getenv("KAKAO_REST_API_KEY") or None,
         embedding_model=os.getenv("EMBEDDING_MODEL", "BAAI/bge-m3"),
