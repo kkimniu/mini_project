@@ -107,21 +107,37 @@ class MemoryRepository:
 
 class PostgresRepository:
     def __init__(self, database_url: str) -> None:
+        self.database_url = database_url
+        self._connect()
+
+    def _connect(self) -> None:
         import psycopg
         from pgvector.psycopg import register_vector
         from psycopg.rows import dict_row
 
-        self.conn = psycopg.connect(database_url, autocommit=True, row_factory=dict_row)
+        self.conn = psycopg.connect(self.database_url, autocommit=True, row_factory=dict_row)
         self.conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
         register_vector(self.conn)
 
+    def _execute(self, query: str, params=None):
+        """DB를 다시 켜서 연결이 끊겼으면 새로 연결하고 한 번 더 시도합니다."""
+        import psycopg
+
+        try:
+            return self.conn.execute(query, params)
+        except psycopg.OperationalError:
+            if not (self.conn.closed or self.conn.broken):
+                raise
+            self._connect()  # DB가 아직 꺼져 있으면 여기서 오류가 납니다.
+            return self.conn.execute(query, params)
+
     def init_schema(self) -> None:
-        self.conn.execute(SCHEMA_PATH.read_text(encoding="utf-8"))
+        self._execute(SCHEMA_PATH.read_text(encoding="utf-8"))
 
     # 강아지 프로필
     def create_dog(self, dog: DogIn) -> Dog:
         d = dog.model_dump()
-        row = self.conn.execute(
+        row = self._execute(
             """INSERT INTO dogs (name, breed, age_years, weight_kg, sex, neutered, conditions)
                VALUES (%(name)s, %(breed)s, %(age_years)s, %(weight_kg)s, %(sex)s,
                        %(neutered)s, %(conditions)s) RETURNING id""",
@@ -133,16 +149,16 @@ class PostgresRepository:
         return Dog(**{k: row[k] for k in Dog.model_fields})
 
     def list_dogs(self) -> list[Dog]:
-        return [self._dog(r) for r in self.conn.execute("SELECT * FROM dogs ORDER BY id")]
+        return [self._dog(r) for r in self._execute("SELECT * FROM dogs ORDER BY id")]
 
     def get_dog(self, dog_id: int) -> Dog | None:
-        row = self.conn.execute("SELECT * FROM dogs WHERE id = %s", (dog_id,)).fetchone()
+        row = self._execute("SELECT * FROM dogs WHERE id = %s", (dog_id,)).fetchone()
         return self._dog(row) if row else None
 
     # 상담 이력
     def save_record(self, record: Record) -> Record:
         r = record.model_dump(mode="json")
-        row = self.conn.execute(
+        row = self._execute(
             """INSERT INTO consultations
                  (dog_id, created_at, message, symptoms, level, answer, reasons, sources, hospitals, rule)
                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
@@ -163,14 +179,14 @@ class PostgresRepository:
         )
 
     def records_since(self, dog_id: int, since: datetime) -> list[Record]:
-        rows = self.conn.execute(
+        rows = self._execute(
             "SELECT * FROM consultations WHERE dog_id = %s AND created_at >= %s ORDER BY created_at",
             (dog_id, since),
         )
         return [self._record(r) for r in rows]
 
     def list_records(self, dog_id: int, limit: int = 50) -> list[Record]:
-        rows = self.conn.execute(
+        rows = self._execute(
             "SELECT * FROM consultations WHERE dog_id = %s ORDER BY created_at DESC LIMIT %s",
             (dog_id, limit),
         )
@@ -180,7 +196,7 @@ class PostgresRepository:
     def search_docs(self, embedding: list[float], k: int) -> list[VetDoc]:
         import numpy as np
 
-        rows = self.conn.execute(
+        rows = self._execute(
             """SELECT id, title, question, answer, source_name, source_url,
                       1 - (embedding <=> %s) AS score
                FROM vet_docs ORDER BY embedding <=> %s LIMIT %s""",
@@ -191,7 +207,7 @@ class PostgresRepository:
     def add_doc(self, title, question, answer, source_name, source_url, embedding) -> int:
         import numpy as np
 
-        row = self.conn.execute(
+        row = self._execute(
             """INSERT INTO vet_docs (title, question, answer, source_name, source_url, embedding)
                VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
             (title, question, answer, source_name, source_url, np.array(embedding)),
@@ -203,7 +219,7 @@ class PostgresRepository:
         # 위도 1도 ≈ 111km. 사각형으로 먼저 좁힌 뒤 정확한 거리로 정렬합니다.
         dlat = radius_km / 111.0
         dlon = radius_km / (111.0 * max(math.cos(math.radians(lat)), 0.01))
-        rows = self.conn.execute(
+        rows = self._execute(
             """SELECT name, address, phone, lat, lon FROM hospitals
                WHERE lat BETWEEN %s AND %s AND lon BETWEEN %s AND %s""",
             (lat - dlat, lat + dlat, lon - dlon, lon + dlon),
@@ -216,7 +232,7 @@ class PostgresRepository:
         return sorted(found, key=lambda h: h.distance_km)[:limit]
 
     def add_hospital(self, name, address, phone, lat, lon) -> int:
-        row = self.conn.execute(
+        row = self._execute(
             "INSERT INTO hospitals (name, address, phone, lat, lon) VALUES (%s, %s, %s, %s, %s) RETURNING id",
             (name, address, phone, lat, lon),
         ).fetchone()

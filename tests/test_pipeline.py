@@ -116,3 +116,17 @@ def test_unrelated_vomit_question_skips_repeat_rule(services, repo):
 def test_location_label_is_returned(services):
     out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="강남역"), services, NOW)
     assert out.location_label == "강남역"
+
+
+def test_far_hospitals_when_none_within_5km(services):
+    # '가까운동물병원'에서 북쪽으로 약 17km 떨어진 곳
+    services.find_location = lambda q: {"lat": 37.65, "lon": 127.036, "label": q}
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="시골"), services, NOW)
+    assert [h.name for h in out.hospitals] == ["가까운동물병원"]
+    assert "5km 안에는 동물병원이 없어" in out.notice and "16.68km" in out.notice
+
+
+def test_no_hospital_within_30km(services):
+    services.find_location = lambda q: {"lat": 33.5, "lon": 126.5, "label": q}  # 제주
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="섬"), services, NOW)
+    assert out.hospitals == [] and "30km 안에서 동물병원을 찾지 못했습니다" in out.notice

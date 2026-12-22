@@ -19,6 +19,8 @@ from .models import ConsultIn, ConsultOut, Dog, Record, Source
 from .rag import Embedder, search_vet_docs
 
 PROFILE_DAYS = 7
+NEAR_RADIUS_KM = 5.0
+FAR_RADIUS_KM = 30.0  # 5km 안에 병원이 없을 때(시골 등) 넓혀 찾는 거리
 NO_LOCATION_NOTICE = "위치를 입력하면 근처 동물병원을 찾아 드립니다."
 NO_KAKAO_NOTICE = "위치 검색 설정(카카오 키)이 없어 병원 안내를 할 수 없습니다. 가까운 동물병원에 직접 문의해 주세요."
 KAKAO_FAIL_NOTICE = "병원 안내를 가져오지 못했습니다. 가까운 동물병원에 직접 문의해 주세요."
@@ -131,10 +133,20 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
             else:
                 if place:
                     location_label = place.get("label")
-                    hospitals = search_hospitals(s.repo, place["lat"], place["lon"])
+                    hospitals = search_hospitals(s.repo, place["lat"], place["lon"], NEAR_RADIUS_KM)
+                    far = not hospitals
+                    if far:  # 5km 안에 없으면 30km까지 넓혀 찾습니다.
+                        hospitals = search_hospitals(s.repo, place["lat"], place["lon"], FAR_RADIUS_KM)
                     if level == "응급":  # 응급이면 이름에 "24시"가 있는 병원을 위로 (나머지는 거리순 유지)
                         hospitals.sort(key=lambda h: "24시" not in h.name)
-                    notice = HOSPITAL_NOTICE if hospitals else "반경 5km 안에서 동물병원을 찾지 못했습니다."
+                    if not hospitals:
+                        notice = f"반경 {FAR_RADIUS_KM:g}km 안에서 동물병원을 찾지 못했습니다. 가까운 동물병원에 전화로 문의해 주세요."
+                    elif far:
+                        nearest = min(h.distance_km for h in hospitals)
+                        notice = (f"{NEAR_RADIUS_KM:g}km 안에는 동물병원이 없어 더 먼 곳을 보여 드립니다. "
+                                  f"가장 가까운 곳까지 {nearest:g}km입니다. {HOSPITAL_NOTICE}")
+                    else:
+                        notice = HOSPITAL_NOTICE
                 else:
                     notice = "입력한 위치를 찾지 못했습니다. 주소나 역 이름으로 다시 입력해 주세요."
 
