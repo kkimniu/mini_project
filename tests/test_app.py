@@ -99,3 +99,34 @@ def test_screen_disclaimer_matches_api():
     value = next(ast.literal_eval(n.value) for n in ast.walk(tree)
                  if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "DISCLAIMER")
     assert value == DISCLAIMER
+
+
+def test_same_message_calls_server_each_time(monkeypatch):
+    """같은 글을 다시 보내도 서버를 다시 부릅니다. 앞의 실패가 다음 상담에 남지 않습니다."""
+    calls = []
+
+    def fake(method, url, timeout=None, **kw):
+        path = httpx.URL(url).path
+        if path == "/dogs":
+            return Resp(200, [{"id": 1, "name": "콩이"}])
+        if path == "/consult":
+            calls.append(1)
+            if len(calls) == 1:
+                return Resp(503, {"detail": "잠시 쓸 수 없습니다."})
+            return Resp(200, {"id": 1, "dog_id": 1, "created_at": "2026-12-23T00:00:00Z",
+                              "message": kw["json"]["message"], "symptoms": [], "level": "관찰",
+                              "answer": "a", "reasons": [], "sources": [], "hospitals": [], "rule": None,
+                              "disclaimer": "d", "notice": None, "location_label": None})
+        return Resp(200, [])
+
+    monkeypatch.setattr(httpx, "request", fake)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    for _ in range(2):
+        at.chat_input[0].set_value("토했어요")
+        for _ in range(20):
+            at.run()
+            if "job" not in at.session_state:
+                break
+        at.run()
+    assert len(calls) == 2
