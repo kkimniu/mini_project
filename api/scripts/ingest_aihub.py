@@ -1,7 +1,7 @@
 """AI Hub '반려견 성장 및 질병 관련 말뭉치'를 RAG용으로 DB에 넣습니다.
 
 사용법 (프로젝트 폴더에서):
-    python -m api.scripts.ingest_aihub api/data/aihub --limit 3000
+    python -m api.scripts.ingest_aihub api/data/aihub_qa --keywords "" --limit 30000
 
 - AI Hub에서 승인받아 내려받은 JSON 파일이 있는 폴더를 넘깁니다.
 - 처음에는 데모 시나리오(구토, 이물·중독)에 관련된 자료만 넣습니다 (--keywords).

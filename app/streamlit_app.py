@@ -211,7 +211,12 @@ def consult_runner() -> ThreadPoolExecutor:
 
 
 def consult_page(dog: dict) -> None:
-    location = st.sidebar.text_input("내 위치 (병원 찾기용)", placeholder="예: 서울 강남구 역삼동", max_chars=200)
+    # 다른 메뉴에 다녀오면 Streamlit이 입력칸 값을 지웁니다. 따로 보관해 두었다가 되살립니다.
+    if "location" not in st.session_state:
+        st.session_state["location"] = st.session_state.get("saved_location", "")
+    location = st.sidebar.text_input("내 위치 (병원 찾기용)", placeholder="예: 서울 강남구 역삼동",
+                                     max_chars=200, key="location")
+    st.session_state["saved_location"] = location
     histories = st.session_state.setdefault("histories", {})
     history = histories.setdefault(dog["id"], [])
     if not history:

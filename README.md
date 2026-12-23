@@ -94,7 +94,7 @@ psql -U postgres -c "CREATE DATABASE hospital_galkka;"
 `api/data/README.md`를 보고 원본 데이터를 내려받은 뒤 넣습니다.
 
 ```bash
-python -m api.scripts.ingest_aihub api/data/aihub --limit 3000
+python -m api.scripts.ingest_aihub api/data/aihub_qa --keywords "" --limit 30000
 ```
 
 ```bash

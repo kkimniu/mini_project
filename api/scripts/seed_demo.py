@@ -74,8 +74,10 @@ def main() -> int:
 
     try:
         repo = PostgresRepository(url)
-    except Exception as e:  # 연결 실패 원인을 짧게 알려 줍니다.
-        print(f"데이터베이스에 연결하지 못했습니다: {e}", file=sys.stderr)
+    except Exception:  # 오류 문장에 비밀번호 조각이 섞일 수 있어 그대로 보여 주지 않습니다.
+        print("데이터베이스에 연결하지 못했습니다. PostgreSQL이 켜져 있는지, DATABASE_URL의 주소와 비밀번호가 맞는지 확인해 주세요.\n"
+              "비밀번호에 @ : / 같은 특수문자가 있으면 URL 인코딩해야 합니다. (예: @ → %40)",
+              file=sys.stderr)
         return 1
     repo.init_schema()
 

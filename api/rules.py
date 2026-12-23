@@ -74,19 +74,20 @@ EMERGENCY_IGNORE: tuple[str, ...] = ("처방약", "처방받은약", "포도당"
                                      "포도막", "포도상구균")
 
 # 구토의 '토'는 한 글자라 글자 포함 검사로는 '토마토', '토요일'도 잡습니다.
-# 그래서 '토' 앞이 한글이 아니거나 조사일 때만 구토로 봅니다.
-_VOMIT_RE = re.compile(r"(?:(?<![가-힣])|(?<=[을를이가은는도만또번]))토\s*(?:[만도는]\s*)?(?:했|해|를|가|함|하|한|할)")
+# 그래서 '토' 앞이 한글이 아니거나 조사, 또는 '다시·자꾸·계속·먹고·어제'처럼 흔히 붙는 말일 때만 구토로 봅니다.
+_VOMIT_RE = re.compile(r"(?:(?<![가-힣])|(?<=[을를이가은는도만또번])|(?<=다시|자꾸|계속|먹고|어제|오늘|아침|저녁|또다))"
+                       r"토\s*(?:[만도는]\s*)?(?:했|해|를|가|함|하|한|할)")
 
 SYMPTOM_KEYWORDS: dict[str, tuple[str, ...]] = {
-    "구토": ("구토", "토사물", "노란토", "누런토", "하얀토", "흰토", "거품토", "갈색토", "초록토", "게워", "게우"),
+    "구토": ("구토", "토사물", "노란토", "누런토", "하얀토", "흰토", "거품토", "갈색토", "초록토", "게워", "게우", "게웠"),
     "설사": ("설사", "묽은변", "묽은똥", "물똥", "무른변", "무른똥"),
     "혈변": ("혈변", "피똥", "변에피", "변에서피", "피가섞인변", "피섞인변"),
     "식욕 부진": ("밥을안", "밥을못", "식욕이없", "식욕이떨어", "식욕이줄", "식욕부진", "식욕저하",
-              "입맛이없", "안먹어", "안먹고", "안먹네", "사료를안", "간식도안"),
+              "입맛이없", "식욕없", "입맛없", "안먹어", "안먹고", "안먹네", "사료를안", "간식도안"),
     "기침": ("기침", "켁켁", "캑캑"),
-    "무기력": ("기운이없", "기력이없", "힘이없", "무기력", "축처", "늘어져", "처져"),
+    "무기력": ("기운이없", "기운없", "기력이없", "기력없", "힘이없", "무기력", "축처", "늘어져", "처져"),
     "다리 절음": ("절뚝", "다리를절", "절어"),
-    "가려움": ("가려", "긁고", "계속긁", "몸을긁", "귀를긁", "발을핥", "발을계속핥", "계속핥"),
+    "가려움": ("가려", "가렵", "긁고", "긁어", "계속긁", "몸을긁", "귀를긁", "발을핥", "발을계속핥", "계속핥", "핥아"),
     "이물 섭취": ("삼켰", "주워먹", "먹어버렸", "뜯어먹"),
     "경련": ("경련", "발작"),
     "호흡 이상": ("숨을못", "호흡이", "숨이", "헐떡", "숨소리"),
@@ -97,10 +98,11 @@ SYMPTOM_KEYWORDS: dict[str, tuple[str, ...]] = {
 
 # 증상 바로 뒤에 오는 부정 표현입니다. 예: '구토는 안 해요', '구토가 없어요', '가려워하지는 않아요'
 # '숨이 안 쉬어져요'처럼 '안' 뒤가 '하다'가 아니면 부정으로 보지 않습니다.
+# '없어지지 않아요'(아직 있음)는 부정이 아닙니다. '구토 증상은 없는데'처럼 '증상'이 끼어도 부정으로 봅니다.
 _NEG_RE = re.compile(
-    r"^(?:[은는이가을를도만]?\s*(?:안\s*(?:하|해|했|함|한)|없)"
-    r"|[은는이가을를도만]?\s*하지[은는도]?\s*않"
-    r"|\S*?(?:지|진|질)[은는도]?\s*않)"
+    r"^(?:\s*증상)?(?:[은는이가을를도만]?\s*(?:안\s*(?:하|해|했|함|한)|없(?!어지|어졌|어진|어져))"
+    r"|[은는이가을를도만]?\s*(?:하|되|나)(?:지|진|질)[은는도]?\s*않"
+    r"|(?!멈추|그치|없어|멎)[가-힣]{0,2}?(?:지|진|질)[은는도]?\s*않)"
 )
 _SKIP_CHARS = re.compile(r"[\s\.,!?~·]")
 
@@ -140,20 +142,50 @@ def _normalize(text: str) -> str:
 # 강아지 이름 뒤에 오는 조사입니다. 이름 '포도'가 '포도 섭취'로 잡히지 않게, 이 조사가 붙은 이름만 지웁니다.
 # ('포도를 먹었어요'는 과일일 수 있어 지우지 않습니다.)
 # '아'는 넣지 않습니다. 이름이 '코코'면 '코코아'(응급)를 지워 버리기 때문입니다.
-_NAME_PARTICLES = ("이가", "이는", "한테", "에게", "랑", "가", "는", "의", "야")
+# 이름을 지운 뒤 응급 키워드가 없으면 AI가 글 전체를 보고 판단합니다.
+_NAME_PARTICLES = ("이랑", "이하고", "이한테", "이가", "이는", "이도", "이만", "한테", "에게", "하고",
+                   "랑", "와", "과", "가", "는", "도", "만", "의", "야")
+
+
+def _has_batchim(ch: str) -> bool:
+    return "가" <= ch <= "힣" and (ord(ch) - 0xAC00) % 28 != 0
+
+
+def _strip_dog_name(text: str, dog_name: str) -> str:
+    """글에서 강아지 이름으로 쓰인 부분을 지웁니다.
+
+    '건포도'처럼 다른 낱말 안에 든 이름은 지우지 않습니다(이름 앞이 한글이면 그대로 둠).
+    '우리 포도 설사해요'처럼 '우리' 뒤의 이름은 조사가 없어도 지웁니다.
+    """
+    name = re.escape(dog_name)
+    particles = _NAME_PARTICLES + (("이",) if _has_batchim(dog_name[-1]) else ())
+    after = "(?:" + "|".join(particles) + ")"
+    text = re.sub(rf"(?:우리|울|저희)\s*{name}{after}?", " ", text)
+    return re.sub(rf"(?<![가-힣]){name}{after}", " ", text)
 
 
 # 다른 동물 이야기면 응급 규칙을 건너뛰고 AI가 판단합니다. AI가 관계없는 질문으로 보면 기록에 남기지 않습니다.
 OTHER_ANIMALS = ("고양이", "냥이", "햄스터", "토끼", "앵무새", "기니피그", "고슴도치", "페럿")
 
 
+_OTHER_ANIMAL_SUBJECT_RE = re.compile(
+    "(?:" + "|".join(OTHER_ANIMALS) + ")(?:이가|이는|이도|가|는|이|도)(?![가-힣]*(?:사료|간식|장난감|인형|먹이|모래))"
+)
+
+
 def about_other_animal(text: str, dog_name: str | None = None) -> bool:
-    """다른 동물 이름이 있고 '강아지'나 강아지 이름이 없으면 True."""
+    """다른 동물이 문장의 주어('고양이가')이고, '강아지'나 강아지 이름이 없으면 True.
+
+    '고양이 사료 먹고 경련해요'처럼 다른 동물이 꾸미는 말이면 우리 강아지 이야기로 봅니다.
+    """
     norm = _normalize(text)
-    if not any(a in norm for a in OTHER_ANIMALS):
+    if not _OTHER_ANIMAL_SUBJECT_RE.search(norm):
         return False
-    dog_words = ["강아지", "댕댕이", "멍멍이"] + ([_normalize(dog_name)] if dog_name else [])
-    return not any(w and w in norm for w in dog_words)
+    if any(w in norm for w in ("강아지", "댕댕이", "멍멍이")):
+        return False
+    # 이름이 '양이'면 '고양이' 안의 글자는 이름으로 보지 않습니다.
+    name = _normalize(dog_name or "")
+    return not (name and re.search(rf"(?<![가-힣]){re.escape(name)}", text))
 
 
 def check_emergency(text: str, dog_name: str | None = None) -> EmergencyRule | None:
@@ -165,9 +197,9 @@ def check_emergency(text: str, dog_name: str | None = None) -> EmergencyRule | N
     """
     if about_other_animal(text, dog_name):
         return None
-    norm = _normalize(text)
     if dog_name and (name := _normalize(dog_name)):
-        norm = re.sub(re.escape(name) + "(?:" + "|".join(_NAME_PARTICLES) + ")", "", norm)
+        text = _strip_dog_name(text, name)
+    norm = _normalize(text)
     for word in EMERGENCY_IGNORE:
         norm = norm.replace(word, "")
     for rule, pattern in _EMERGENCY_RE:
