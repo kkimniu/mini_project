@@ -129,7 +129,7 @@ def test_far_hospitals_when_none_within_5km(services):
 def test_no_hospital_within_30km(services):
     services.find_location = lambda q: {"lat": 33.5, "lon": 126.5, "label": q}  # 제주
     out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="섬"), services, NOW)
-    assert out.hospitals == [] and "30km 안에서 동물병원을 찾지 못했습니다" in out.notice
+    assert out.hospitals == [] and "30km 안에서 강아지를 볼 수 있는 동물병원을 찾지 못했습니다" in out.notice
 
 
 def test_emergency_puts_house_call_hospital_last(services, repo):
@@ -215,16 +215,32 @@ def test_widens_search_when_only_cat_hospital_is_near(services, repo):
     assert out.hospitals[0].name == "행복동물병원"
 
 
-def test_urgent_ai_answer_is_saved_even_if_marked_unrelated(services, repo):
+@pytest.mark.parametrize("message", ["옆집 개가 기침을 계속해요", "아기가 열이 나고 축 처졌어요"])
+def test_unrelated_urgent_answer_is_not_saved(services, repo, message):
+    """AI가 이 강아지 일이 아니라고 하면 응급·주의여도 이 강아지 기록에 남기지 않습니다."""
     real = services.agent
 
-    def agent(message, tools):
-        r = real(message, tools)
-        r.level, r.related = "응급", False
+    def agent(m, tools):
+        r = real(m, tools)
+        r.level, r.related = "주의", False
         return r
 
     services.agent = agent
-    out = consult(ConsultIn(dog_id=1, message="숨소리가 이상하고 축 처졌어요"), services, NOW)
-    assert out.id is not None and not any("관계없는" in r for r in out.reasons)
-    out = consult(ConsultIn(dog_id=1, message="고양이가 축 처졌어요"), services, NOW)
-    assert out.id is None  # 다른 동물 이야기는 남기지 않음
+    out = consult(ConsultIn(dog_id=1, message=message), services, NOW)
+    assert out.id is None and repo.list_records(1) == []
+    assert any("이름을 넣어 다시 적어 주세요" in r for r in out.reasons)
+
+
+def test_only_cat_hospitals_nearby_gives_honest_notice(services, repo):
+    repo.hospitals.clear()
+    repo.add_hospital("하이디고양이병원", "서울", None, 37.4980, 127.0277)
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="강남역"), services, NOW)
+    assert out.hospitals == [] and "강아지를 볼 수 있는 동물병원을 찾지 못했습니다" in out.notice
+
+
+def test_far_notice_measures_dog_hospital(services, repo):
+    repo.hospitals.clear()
+    repo.add_hospital("하이디고양이병원", "서울", None, 37.4980, 127.0277)  # 바로 옆
+    repo.add_hospital("행복동물병원", "서울", None, 37.5880, 127.0276)  # 약 10km
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="강남역"), services, NOW)
+    assert "0.01km" not in out.notice and "10.02km" in out.notice
