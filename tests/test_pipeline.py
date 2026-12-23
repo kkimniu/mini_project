@@ -244,3 +244,60 @@ def test_far_notice_measures_dog_hospital(services, repo):
     repo.add_hospital("행복동물병원", "서울", None, 37.5880, 127.0276)  # 약 10km
     out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="강남역"), services, NOW)
     assert "0.01km" not in out.notice and "10.02km" in out.notice
+
+
+def test_emergency_widens_when_only_specialty_hospital_is_near(services, repo):
+    """응급인데 5km 안에 치과만 있으면 30km까지 넓혀 일반 병원을 찾습니다. (7차 점검)"""
+    repo.hospitals.clear()
+    repo.add_hospital("오복동물치과병원", "서울", None, 37.4980, 127.0277)  # 바로 옆
+    repo.add_hospital("행복24시동물병원", "서울", None, 37.5600, 127.0276)  # 약 7km
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="강남역"), services, NOW)
+    assert [h.name for h in out.hospitals] == ["행복24시동물병원", "오복동물치과병원"]
+    assert "더 먼 곳" in out.notice
+
+
+def test_livestock_hospital_goes_last_and_does_not_block_widening(services, repo):
+    repo.hospitals.clear()
+    repo.add_hospital("대구축협동물병원", "대구", None, 37.4980, 127.0277)  # 바로 옆
+    repo.add_hospital("행복동물병원", "서울", None, 37.5880, 127.0276)  # 약 10km
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="강남역"), services, NOW)
+    assert [h.name for h in out.hospitals] == ["행복동물병원", "대구축협동물병원"]
+
+
+def test_livestock_and_farm_hospital_order_for_caution(services, repo):
+    repo.add_hospital("도드람양돈협동조합동물병원", "서울", None, 37.4980, 127.0277)  # 가장 가까움
+    repo.add_hospital("경북가축병원", "서울", None, 37.4981, 127.0278)
+    services.agent.level = "주의"
+    out = consult(ConsultIn(dog_id=1, message="귀를 긁어요", location="강남역"), services, NOW)
+    assert [h.name for h in out.hospitals] == ["가까운동물병원", "경북가축병원", "도드람양돈협동조합동물병원"]
+
+
+def test_hospital_livestock_check():
+    from api.pipeline import livestock_only
+    assert livestock_only("서울우유협동조합유우진료소") and livestock_only("동편동물혈액검진센터")
+    assert livestock_only("이지웰 동물병원(산업동물 출장진료전문동물병원)")
+    assert not livestock_only("경북가축병원") and not livestock_only("행복동물병원")
+
+
+def test_emergency_answer_is_saved_even_if_ai_says_question_only(services, repo):
+    """AI가 응급이라고 하면서 '묻기만 한 질문'이라고 해도 이 강아지 기록에 남깁니다."""
+    real = services.agent
+
+    def agent(m, tools):
+        r = real(m, tools)
+        r.level, r.question_only = "응급", True
+        return r
+
+    services.agent = agent
+    out = consult(ConsultIn(dog_id=1, message="숨소리가 이상해요"), services, NOW)
+    assert out.id is not None and len(repo.list_records(1)) == 1
+    assert not any("묻기만 한 질문" in r for r in out.reasons)
+
+
+def test_denied_symptoms_do_not_raise_level(services):
+    """'구토나 설사는 없어요'를 여러 번 적어도 반복 규칙이 올리지 않습니다."""
+    for days in (2, 1):
+        consult(ConsultIn(dog_id=1, message="밥 잘 먹고 놀아요. 구토나 설사는 없어요"), services,
+                NOW - timedelta(days=days))
+    out = consult(ConsultIn(dog_id=1, message="밥 잘 먹고 놀아요. 구토나 설사는 없어요"), services, NOW)
+    assert out.level == "관찰" and out.symptoms == []
