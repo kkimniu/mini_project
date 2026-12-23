@@ -428,3 +428,39 @@ def test_round7_emergencies_are_caught(text):
 @pytest.mark.parametrize("text", ["피가 났었는데 멈췄어요", "피가 조금 났어요"])
 def test_round7_stopped_bleeding_goes_to_ai(text):
     assert rules.check_emergency(text) is None
+
+
+@pytest.mark.parametrize("text, rule", [
+    ("초콜릿 안 들어간 줄 알고 줬어요", "초콜릿 섭취"), ("마늘 빠진 줄 알고 먹였어요", "양파·마늘 섭취"),
+    ("포도 안 넣은 줄 알고 먹였어요", "포도·건포도 섭취"), ("양파 뺀 줄 알고 줬어요", "양파·마늘 섭취"),
+])
+def test_thought_it_was_free_of_it_is_emergency(text, rule):
+    """'~안 들어간 줄 알고 줬어요'는 이미 먹인 일이라 응급입니다. (10차 점검)"""
+    r = rules.check_emergency(text)
+    assert r is not None and r.name == rule
+
+
+def test_every_symptom_has_kisti_code():
+    """증상마다 KISTI 동물질병 증상분류 항목이 적혀 있어야 합니다. 원본 CSV가 있으면 코드가 실제로 있는지도 봅니다."""
+    import csv
+    from pathlib import Path
+    assert set(rules.SYMPTOM_KISTI) == set(rules.SYMPTOM_KEYWORDS)
+    path = Path(__file__).parents[1] / "api" / "data" / "한국과학기술정보연구원_동물질병 증상분류_20200924.csv"
+    if not path.exists():
+        pytest.skip("KISTI 원본 CSV가 없습니다 (깃허브에 올리지 않음)")
+    codes = {r["증상목록코드"] for r in csv.DictReader(open(path, encoding="cp949"))}
+    for name, cs in rules.SYMPTOM_KISTI.items():
+        assert set(cs) <= codes, name
+
+
+@pytest.mark.parametrize("text, symptoms", [
+    ("재채기를 해요", ["재채기·콧물"]), ("눈곱이 많이 껴요", ["눈 이상"]), ("머리를 자꾸 흔들어요", ["귀 이상"]),
+    ("물을 많이 마셔요", ["물을 많이 마심"]), ("살이 빠졌어요", ["체중 감소"]), ("덜덜 떨어요", ["떨림"]),
+    ("침을 흘려요", ["침 흘림"]), ("변비가 있어요", ["변비"]), ("배가 빵빵해요", ["배 부풂"]),
+    ("다리를 만지면 아파해요", ["통증"]), ("털이 빠져요", ["피부 이상"]), ("비틀거려요", ["걸음 이상"]),
+    ("입냄새가 심해요", ["입 냄새"]), ("배에 혹이 생겼어요", ["혹"]),
+    ("아파하는 기색은 없어요", []), ("혹시 괜찮을까요", []), ("재채기는 안 해요", []), ("소변을 못 봐요", ["배뇨 이상"]),
+])
+def test_kisti_based_symptoms(text, symptoms):
+    """KISTI 증상분류와 대조해 더한 증상들 (10차)"""
+    assert rules.extract_symptoms(text) == symptoms

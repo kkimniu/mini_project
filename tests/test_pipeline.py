@@ -500,3 +500,70 @@ def test_same_event_described_again_is_not_repeat(services):
 def test_onion_garlic_mentions(message, emergency):
     from api.rules import check_emergency
     assert (check_emergency(message) is not None) == emergency
+
+
+def test_docs_found_but_not_cited_adds_reason(services):
+    """자료는 찾았지만 AI가 근거로 고르지 않았으면, 일반 기준으로 안내했다고 알려 줍니다."""
+    from dataclasses import replace
+    inner = services.agent
+
+    def no_cite(message, tools):
+        return replace(inner(message, tools), used_doc_ids=[])
+
+    services.agent = no_cite
+    out = consult(ConsultIn(dog_id=1, message="노란 토를 했어요"), services, NOW)
+    assert out.sources == []
+    assert any("잘 맞지 않아 일반 기준" in r for r in out.reasons)
+
+
+def test_cited_docs_have_no_general_reason(services):
+    out = consult(ConsultIn(dog_id=1, message="노란 토를 했어요"), services, NOW)
+    assert out.sources and not any("일반 기준" in r for r in out.reasons)
+
+
+def test_same_room_over_days_counts_as_repeat(services):
+    """같은 방이라도 몇 시간이 지나 같은 증상을 말하면 새로 일어난 일로 셉니다. (10차 점검)"""
+    out = _chat(services, ["토했어요", "오늘 아침에도 토했어요", "토했어요"], [timedelta(hours=20)] * 3)
+    assert out.level == "주의"
+
+
+@pytest.mark.parametrize("message", [
+    "또 그래요 어떡해요?", "또 그래요. 병원 가야 할까요?", "또 그래요 멈추지 않아요",
+    "또 그러네요", "또 그랬어요", "다시 시작했어요",
+])
+def test_again_with_worried_words_is_emergency(services, message):
+    """'또 그래요' 뒤에 겁먹은 말이 붙거나 다른 말로 해도 앞의 응급 증상을 다시 봅니다. (10차 점검)"""
+    out = _chat(services, ["경련했어요", "괜찮아졌어요", message])
+    assert out.level == "응급" and out.rule == "경련·발작"
+
+
+@pytest.mark.parametrize("message", ["또 그러면 어떡해요?", "또 그래요?", "다시 시작하면 어떡해요?"])
+def test_again_as_question_goes_to_ai(services, message):
+    assert _chat(services, ["경련했어요", "괜찮아졌어요", message]).rule is None
+
+
+@pytest.mark.parametrize("message", [
+    "먹었어요", "이미 먹었는데요", "그거 방금 먹었어요", "그거 아까 먹었어요", "그걸 몰래 먹었어요",
+    "이미 먹었는데 괜찮을까요?",
+])
+def test_ate_it_without_referent_is_emergency(services, message):
+    """'먹었어요', '그거 방금 먹었어요'처럼 말해도 앞에서 물어본 음식을 먹은 것으로 봅니다. (10차 점검)"""
+    out = _room(services, "초콜릿 먹어도 되나요?", message)
+    assert out.level == "응급" and out.rule == "초콜릿 섭취"
+
+
+def test_ate_it_looks_back_a_few_turns(services):
+    """중간에 질문이 끼어도 최근 몇 턴 안의 음식을 찾습니다."""
+    out = _chat(services, ["포도 먹어도 돼요?", "몇 개까지 괜찮아요?", "그거 두 알 먹었어요"])
+    assert out.rule == "포도·건포도 섭취"
+
+
+@pytest.mark.parametrize("first, second", [
+    ("초콜릿 먹어도 되나요?", "그거 먹고 싶어해요"),
+    ("초콜릿 먹어도 되나요?", "그거 먹고 나면 어떻게 돼요?"),
+    ("포도 먹어도 돼요?", "그거 먹어서 생기는 증상이 뭐예요?"),
+    ("양파 들어간 음식 위험해요?", "네 먹고 싶어하는데 안 줬어요"),
+])
+def test_asking_about_eating_goes_to_ai(services, first, second):
+    """먹고 싶어하거나 먹으면 어떻게 되는지 묻는 말은 응급 규칙에 걸지 않습니다. (10차 점검)"""
+    assert _room(services, first, second).rule is None

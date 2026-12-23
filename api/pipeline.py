@@ -85,23 +85,39 @@ class DogNotFound(LookupError):
 
 
 ROOM_NOT_FOUND_NOTICE = "이전 대화를 찾지 못해 새 대화로 시작했습니다."
+NO_DOCS_REASON = "비슷한 상담 자료를 찾지 못해 일반 기준으로 안내했습니다."
+NOT_CITED_REASON = "찾은 상담 자료가 이 질문과 잘 맞지 않아 일반 기준으로 안내했습니다."
 # 앞 질문을 가리키는 말 바로 뒤에 먹었다는 말이 붙을 때만 봅니다.
-# 예: '방금 그거 반 개 먹었어요', '아까 말한 거 먹었어요', '네 몇 알 먹었어요', '그거 먹고 토했어요'
+# 예: '방금 그거 반 개 먹었어요', '그거 방금 먹었어요', '네 몇 알 먹었어요', '그거 먹고 토했어요'
+# 가리키는 말 없이 먹었다는 말로 시작해도 봅니다. 예: '먹었어요', '이미 먹었는데요'
 # '네 알려주셔서 감사해요', '네 사과 줬어요', '네 밥은 먹었어요'는 해당하지 않습니다.
+# 응급을 놓치지 않는 쪽으로 넓게 잡습니다. (먹은 게 아닌데 응급이 나오면 병원에 한 번 더 가는 것으로 끝나지만,
+# 먹은 것을 놓치면 위험합니다)
 _QTY = r"(?:(?:[0-9]+|한|두|세|네|반|몇|하나|둘|셋|여러)\s*(?:알|개비|개|모금|조각|입|잔|봉지|통|캔|숟가락)?)"
+_ADV = r"(?:(?:벌써|이미|좀|조금|많이|다|방금|아까|몰래|결국|혼자|실수로)\s*){0,3}"
+_ATE = r"(먹었|먹였|먹어\s*버렸|먹고|먹어서|먹은\s*뒤|삼켰|삼킨|핥았|마셨|씹었|주워\s*먹)"
 _REFER_ATE_RE = re.compile(
-    r"(?:(?:아까|위에서|방금)?\s*(?:말한|말씀드린|물어본|얘기한)\s*(?:거|것)|그거|그걸|그것을|그것|그게"
+    r"(?:(?:(?:아까|위에서|방금)?\s*(?:말한|말씀드린|물어본|얘기한)\s*(?:거|것)|그거|그걸|그것을|그것|그게"
     r"|^\s*(?:네|넵|예|응)(?![가-힣])[,.!\s]*)"
-    r"\s*(?:을|를|이|가|도)?\s*" + _QTY + r"?\s*(?:을|를|이나|정도|쯤)?\s*(?:벌써|이미|좀|조금|많이|다)?\s*"
-    r"(?:먹었|먹였|먹어\s*버렸|먹고|먹어서|먹은\s*뒤|삼켰|삼킨|핥았|마셨|씹었|주워\s*먹)")
-# 앞 턴의 증상이 다시 나타났다는 말. 예: '오늘 또 그래요', '같은 증상이에요', '또 했어요'
-_AGAIN_RE = re.compile(r"(?:또|계속|지금도|아직도|오늘도|다시)\s*그래|같은\s*증상|똑같(?:이|은\s*증상)"
-                       r"|또\s*(?:해요|했어|하네)")
-# '같은 증상은 없어요', '다시 그래도 괜찮을까요?'처럼 부정이나 질문이면 다시 나타난 것으로 보지 않습니다.
-_NOT_AGAIN_RE = re.compile(r"없|아니|않|되나요|될까|돼요\?|괜찮을까|까요|으면|[?？]")
-# 같은 방에서 증상을 새로 세는 말. 없으면 같은 일을 이어 설명한 것으로 보고 반복 규칙에 다시 세지 않습니다.
-_NEW_EVENT_RE = re.compile(r"또|다시|재발|한\s*번\s*더")
+    r"\s*(?:을|를|이|가|도)?\s*" + _ADV + _QTY + r"?\s*(?:을|를|이나|정도|쯤)?\s*"
+    r"|^\s*)" + _ADV + _ATE)
+# '그거 먹고 싶어해요', '그거 먹고 나면 어떻게 돼요?', '그거 먹어서 생기는 증상이 뭐예요?'는 묻는 말입니다.
+_ATE_THEN = ("먹고", "먹어서", "먹은 뒤", "먹은뒤")
+_ASK_AFTER_RE = re.compile(r"^\s*(?:싶|나면|난\s*다음|난\s*뒤)")
+_QUESTION_END_RE = re.compile(r"(?:[?？]|뭐예요|뭔가요|어떻게\s*돼요|되나요|될까요|어때요)\s*$")
+# 앞 턴의 증상이 다시 나타났다는 말. 예: '오늘 또 그래요', '또 그러네요', '다시 시작했어요', '같은 증상이에요'
+_AGAIN_RE = re.compile(r"(?:또|계속|지금도|아직도|오늘도|다시)\s*(?:그래|그러네|그러고|그랬|시작)"
+                       r"|같은\s*증상|똑같(?:이|은\s*증상)|또\s*(?:해요|했어|하네)")
+# '다시 그래도 괜찮을까요?', '또 그러면 어떡해요?', '같은 증상은 없어요', '또 그래요?'처럼
+# 그 말 바로 뒤가 가정·부정·물음이면 다시 나타난 것으로 보지 않습니다.
+# 뒤쪽의 '어떡해요?', '병원 가야 할까요?', '멈추지 않아요'는 보지 않습니다. (겁먹은 보호자의 말투일 수 있음)
+_NOT_AGAIN_AFTER_RE = re.compile(r"[가-힣]{0,2}?(?:면|도|더라도)(?![가-힣])|[은는]?\s*(?:없|아니|않|안\s)"
+                                 r"|요?\s*[?？]\s*$")
+# 같은 방에서 증상을 새로 세는 말. 없고 몇 시간 안이면 같은 일을 이어 설명한 것으로 보고 반복 규칙에 다시 세지 않습니다.
+_NEW_EVENT_RE = re.compile(r"또|다시|재발|한\s*번\s*더|(?:오늘|아침|점심|저녁|밤|새벽)(?:에)?도")
+SAME_EVENT_WINDOW = timedelta(hours=6)
 AGAIN_WINDOW = timedelta(days=3)
+REFER_LOOKBACK_TURNS = 3
 
 
 def _one_line(text: str, limit: int) -> str:
@@ -128,7 +144,8 @@ def again_source(message: str, history: list, now: datetime):
     최근 3일 안에서 증상이나 응급 규칙이 있는 가장 최근 턴입니다. '괜찮아졌어요'처럼 증상이 없는 턴은 건너뜁니다.
     부정·질문('같은 증상은 없어요', '다시 그래도 괜찮을까요?')이면 찾지 않습니다.
     """
-    if not _AGAIN_RE.search(message) or _NOT_AGAIN_RE.search(message):
+    m = _AGAIN_RE.search(message)
+    if not m or _NOT_AGAIN_AFTER_RE.match(message[m.end():]):
         return None
     for t in reversed(history):
         if now - t.created_at > AGAIN_WINDOW:
@@ -155,31 +172,50 @@ def follow_up_emergency(message: str, history: list, dog_name: str, now: datetim
     source = again_source(message, history, now)
     if source and (rule := rules.rule_by_name(source.rule)) and rule.name not in rules.INGESTION_RULES:
         return rule
-    if not _REFER_ATE_RE.search(message):
+    if not refers_to_eating(message):
         return None
-    last = history[-1]
-    for rule, word in rules.emergency_words(last.message, dog_name):
-        if rule.name in rules.INGESTION_RULES and not _denied_in(last.message, word):
-            return rule
+    # 최근 몇 턴(3일 안)에서 먹은 것을 찾습니다. 중간에 '몇 개까지 괜찮아요?' 같은 질문이 끼어도 됩니다.
+    for t in list(reversed(history))[:REFER_LOOKBACK_TURNS]:
+        if now - t.created_at > AGAIN_WINDOW:
+            break
+        for rule, word in rules.emergency_words(t.message, dog_name):
+            if rule.name in rules.INGESTION_RULES and not _denied_in(t.message, word):
+                return rule
     return None
 
 
-def repeat_events(recent: list, conversation_id: int | None) -> list[tuple[datetime, list[str]]]:
-    """반복 규칙에 셀 (시각, 증상) 목록. 같은 방에서 같은 증상을 이어 설명한 것은 한 번만 셉니다.
+def refers_to_eating(message: str) -> bool:
+    """'그거 먹었어요'처럼 앞에서 말한 것을 먹었다는 말이면 True. '그거 먹고 싶어해요' 같은 물음은 False."""
+    m = _REFER_ATE_RE.search(message)
+    if not m:
+        return False
+    if m.group(1).replace(" ", "") in {x.replace(" ", "") for x in _ATE_THEN}:
+        if _ASK_AFTER_RE.match(message[m.end():]) or _QUESTION_END_RE.search(message):
+            return False
+    return True
 
-    '또·다시'가 들어간 기록은 새로 일어난 일로 보고 셉니다.
+
+def repeat_events(recent: list, conversation_id: int | None) -> list[tuple[datetime, list[str]]]:
+    """반복 규칙에 셀 (시각, 증상) 목록. 같은 방에서 몇 시간 안에 같은 증상을 이어 설명한 것은 한 번만 셉니다.
+
+    '또·다시·오늘도'가 들어간 기록이나, 같은 방이라도 몇 시간이 지난 기록은 새로 일어난 일로 보고 셉니다.
     """
-    counted: dict[int, set[str]] = {}
+    last_seen: dict[tuple[int, str], datetime] = {}
     events = []
     for r in recent:
-        if r.conversation_id is None or _NEW_EVENT_RE.search(r.message):
-            new = list(r.symptoms)
-        else:
-            new = [s for s in r.symptoms if s not in counted.get(r.conversation_id, set())]
+        new = list(r.symptoms)
+        if r.conversation_id is not None and not _NEW_EVENT_RE.search(r.message):
+            new = [x for x in r.symptoms if not _said_recently(last_seen, r.conversation_id, x, r.created_at)]
         if r.conversation_id is not None:
-            counted.setdefault(r.conversation_id, set()).update(r.symptoms)
+            for x in r.symptoms:
+                last_seen[(r.conversation_id, x)] = r.created_at
         events.append((r.created_at, new))
     return events
+
+
+def _said_recently(last_seen: dict, conversation_id: int, symptom: str, at: datetime) -> bool:
+    t = last_seen.get((conversation_id, symptom))
+    return t is not None and at - t <= SAME_EVENT_WINDOW
 
 
 @dataclass
@@ -271,7 +307,9 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
             sources.append(Source(title=d["title"], url=d.get("url"),
                                   snippet=(d.get("answer") or "")[:120]))
         if not result.retrieved_docs:
-            reasons.append("비슷한 상담 자료를 찾지 못해 일반 기준으로 안내했습니다.")
+            reasons.append(NO_DOCS_REASON)
+        elif not cited:
+            reasons.append(NOT_CITED_REASON)
 
     reasons.append(f"강아지 정보: {dog_summary(dog)}")
 
@@ -280,10 +318,11 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
     save = related and (not question_only or level == "응급")
     if save:
         recent = s.repo.records_since(dog.id, now - rules.REPEAT_WINDOW)
-        # 같은 방에서 이미 말한 증상을 이어 설명하면('토한 건 노란색 물 같았어요') 새로 세지 않습니다.
+        # 같은 방에서 몇 시간 안에 이미 말한 증상을 이어 설명하면('토한 건 노란색 물 같았어요') 새로 세지 않습니다.
         counting = symptoms
         if conv and not _NEW_EVENT_RE.search(req.message):
-            said = {x for r in recent if r.conversation_id == conv.id for x in r.symptoms}
+            said = {x for r in recent if r.conversation_id == conv.id and now - r.created_at <= SAME_EVENT_WINDOW
+                    for x in r.symptoms}
             counting = [x for x in symptoms if x not in said]
         level, repeat_reason = rules.apply_repeat_rule(level, counting, repeat_events(recent, conv.id if conv else None), now)
         if repeat_reason:
