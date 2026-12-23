@@ -180,3 +180,8 @@ def test_question_only_is_not_saved_and_skips_repeat_rule(services, repo):
     assert out.id is None and len(repo.list_records(1)) == 2
     assert out.level == "관찰"  # 지난 구토 2번과 합쳐 세지 않음
     assert out.reasons[-1] == "실제로 일어난 일이 아니라 묻기만 한 질문이라 증상 기록에 남기지 않았습니다."
+
+
+def test_other_animal_emergency_goes_to_ai(services):
+    out = consult(ConsultIn(dog_id=1, message="고양이가 초콜릿을 먹었어요"), services, NOW)
+    assert out.rule is None and services.agent.calls == ["고양이가 초콜릿을 먹었어요"]

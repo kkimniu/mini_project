@@ -229,3 +229,12 @@ def test_repeat_rule_sentence_particle():
     recent = [(NOW - timedelta(hours=1), ["구토"])] * 2
     assert rules.apply_repeat_rule("관찰", ["구토"], recent, NOW)[1].endswith("관찰에서 주의로 올렸습니다.")
     assert rules.apply_repeat_rule("주의", ["구토"], recent, NOW)[1].endswith("주의에서 응급으로 올렸습니다.")
+
+
+def test_other_animal_goes_to_ai():
+    assert rules.check_emergency("고양이가 초콜릿을 먹었어요", "콩이") is None
+    assert rules.check_emergency("햄스터가 포도를 먹었어요", "콩이") is None
+    # 강아지나 강아지 이름이 함께 나오면 그대로 응급
+    assert rules.check_emergency("고양이랑 강아지가 같이 초콜릿을 먹었어요", "콩이").name == "초콜릿 섭취"
+    assert rules.check_emergency("콩이가 고양이 간식이랑 초콜릿을 먹었어요", "콩이").name == "초콜릿 섭취"
+    assert rules.check_emergency("초콜릿을 먹었어요", "콩이").name == "초콜릿 섭취"

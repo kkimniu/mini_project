@@ -143,12 +143,28 @@ def _normalize(text: str) -> str:
 _NAME_PARTICLES = ("이가", "이는", "한테", "에게", "랑", "가", "는", "의", "야")
 
 
+# 다른 동물 이야기면 응급 규칙을 건너뛰고 AI가 판단합니다. AI가 관계없는 질문으로 보면 기록에 남기지 않습니다.
+OTHER_ANIMALS = ("고양이", "냥이", "햄스터", "토끼", "앵무새", "기니피그", "고슴도치", "페럿")
+
+
+def about_other_animal(text: str, dog_name: str | None = None) -> bool:
+    """다른 동물 이름이 있고 '강아지'나 강아지 이름이 없으면 True."""
+    norm = _normalize(text)
+    if not any(a in norm for a in OTHER_ANIMALS):
+        return False
+    dog_words = ["강아지", "댕댕이", "멍멍이"] + ([_normalize(dog_name)] if dog_name else [])
+    return not any(w and w in norm for w in dog_words)
+
+
 def check_emergency(text: str, dog_name: str | None = None) -> EmergencyRule | None:
     """응급 키워드가 있으면 그 규칙을, 없으면 None을 돌려줍니다.
 
     키워드 바로 뒤가 '안 먹었어요' 같은 부정이나 '먹으면 위험해요?' 같은 가정이면 건너뜁니다.
     이런 글은 AI가 판단합니다. 같은 키워드가 한 번이라도 그냥 나오면 응급입니다.
+    '고양이가 초콜릿을 먹었어요'처럼 다른 동물 이야기도 AI에게 맡깁니다.
     """
+    if about_other_animal(text, dog_name):
+        return None
     norm = _normalize(text)
     if dog_name and (name := _normalize(dog_name)):
         norm = re.sub(re.escape(name) + "(?:" + "|".join(_NAME_PARTICLES) + ")", "", norm)
