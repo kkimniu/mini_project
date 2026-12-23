@@ -31,7 +31,8 @@ NO_LOCATION_NOTICE = "위치를 입력하면 근처 동물병원을 찾아 드�
 NO_KAKAO_NOTICE = "위치 검색 설정(카카오 키)이 없어 병원 안내를 할 수 없습니다. 가까운 동물병원에 직접 문의해 주세요."
 KAKAO_FAIL_NOTICE = "병원 안내를 가져오지 못했습니다. 가까운 동물병원에 직접 문의해 주세요."
 HOSPITAL_NOTICE = "영업시간 정보가 없습니다. 방문 전에 꼭 전화로 확인해 주세요."
-NOT_SAVED_REASON = "강아지 증상과 관계없는 질문이라 증상 기록에 남기지 않았습니다."
+NOT_SAVED_REASON = ("이 강아지 본인의 일이 아닌 것으로 보여 증상 기록에 남기지 않았습니다. "
+                    "우리 강아지 이야기라면 이름을 넣어 다시 적어 주세요.")
 QUESTION_NOT_SAVED_REASON = "실제로 일어난 일이 아니라 묻기만 한 질문이라 증상 기록에 남기지 않았습니다."
 
 
@@ -148,11 +149,6 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
 
     reasons.append(f"강아지 정보: {dog_summary(dog)}")
 
-    # AI가 '관계없음'이라 해도 응급·주의라고 판단했고 다른 동물 이야기가 아니면,
-    # 놓치지 않도록 이 강아지의 기록으로 남깁니다.
-    if not related and level in ("응급", "주의") and not rules.about_other_animal(req.message, dog.name):
-        related = True
-
     # 3. 반복 규칙 (관계없는 질문, 묻기만 한 질문에는 적용하지 않고 기록에도 남기지 않습니다)
     save = related and not question_only
     if save:
@@ -188,11 +184,15 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
                     if far:
                         hospitals = search_hospitals(s.repo, place["lat"], place["lon"], FAR_RADIUS_KM,
                                                      HOSPITALS_FETCHED)
+                    # 강아지를 볼 수 있는 병원이 하나도 없으면 고양이 병원만 보여 주지 않습니다.
+                    if not any(fits_dog(h, level) for h in hospitals):
+                        hospitals = []
                     hospitals = order_hospitals(hospitals, level)
                     if not hospitals:
-                        notice = f"반경 {FAR_RADIUS_KM:g}km 안에서 동물병원을 찾지 못했습니다. 가까운 동물병원에 전화로 문의해 주세요."
+                        notice = (f"반경 {FAR_RADIUS_KM:g}km 안에서 강아지를 볼 수 있는 동물병원을 찾지 못했습니다. "
+                                  "가까운 동물병원에 전화로 문의해 주세요.")
                     elif far:
-                        nearest = min(h.distance_km for h in hospitals)
+                        nearest = min(h.distance_km for h in hospitals if fits_dog(h, level))
                         notice = (f"{NEAR_RADIUS_KM:g}km 안에는 강아지를 볼 수 있는 동물병원이 없어 더 먼 곳을 보여 드립니다. "
                                   f"가장 가까운 곳까지 {nearest:g}km입니다. {HOSPITAL_NOTICE}")
                     else:
