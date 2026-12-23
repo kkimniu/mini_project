@@ -13,8 +13,9 @@ __pycache__/
 venv/
 .pytest_cache/
 
-# Claude Code 작업 폴더
-.claude/
+# Claude Code 작업 폴더 (에이전트 정의만 올림)
+.claude/*
+!.claude/agents/
 
 # 시험 결과
 eval/results/
