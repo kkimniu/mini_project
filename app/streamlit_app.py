@@ -27,6 +27,12 @@ LEVEL_BOX = {"응급": st.error, "주의": st.warning, "관찰": st.success}
 RULE_PREFIXES = ("응급 규칙", "반복 규칙")
 
 st.set_page_config(page_title="병원갈까", page_icon="🐶")
+# 입력칸의 영어 안내('Press Enter to submit form')는 Streamlit에 한글 설정이 없어 숨깁니다. 글자 수는 남깁니다.
+st.markdown("""<style>
+[data-testid="stTextInput"] [data-testid="InputInstructions"] > span:first-child,
+[data-testid="stNumberInput"] [data-testid="InputInstructions"] > span:first-child { display: none; }
+[data-testid="InputInstructions"] > span:nth-child(2)::before { content: none !important; }
+</style>""", unsafe_allow_html=True)
 
 
 URGENT_HINT = "급하면 기다리지 말고 동물병원에 전화해 주세요."
@@ -227,6 +233,46 @@ def consult_runner() -> ThreadPoolExecutor:
     return ThreadPoolExecutor(max_workers=2)
 
 
+def open_conversation(dog_id: int, conversation_id: int | None) -> None:
+    """대화방을 엽니다. None이면 새 대화입니다. (버튼 콜백에서도 씁니다)"""
+    st.session_state.setdefault("conv_of", {})[dog_id] = conversation_id
+    st.session_state["page"] = "증상 상담"
+
+
+def room_key(dog_id: int, conversation_id: int | None) -> tuple:
+    return ("conv", conversation_id) if conversation_id else ("new", dog_id)
+
+
+def load_room(key: tuple) -> list[dict]:
+    """대화방 내용을 처음 열 때 한 번만 서버에서 불러옵니다."""
+    histories = st.session_state.setdefault("histories", {})
+    if key not in histories:
+        history = []
+        if key[0] == "conv":
+            for t in api("GET", f"/conversations/{key[1]}/turns"):
+                history += [{"role": "user", "data": t["message"]}, {"role": "assistant", "data": t}]
+        histories[key] = history
+    return histories[key]
+
+
+def conversation_list(dog: dict) -> None:
+    """사이드바: 새 대화 버튼과 이 강아지의 대화방 목록."""
+    current = st.session_state.setdefault("conv_of", {}).get(dog["id"])
+    st.sidebar.button("✏️ 새 대화", on_click=open_conversation, args=(dog["id"], None), use_container_width=True,
+                      type="primary" if current is None else "secondary")
+    lists = st.session_state.setdefault("conv_lists", {})
+    if dog["id"] not in lists:
+        lists[dog["id"]] = api("GET", f"/dogs/{dog['id']}/conversations")
+    convs = lists[dog["id"]]
+    if convs:
+        st.sidebar.caption(f"지난 대화 {len(convs)}개")
+    for c in convs:
+        day = to_kst(c["updated_at"]).strftime("%m/%d")
+        st.sidebar.button(f"{day} · {c['title']}", key=f"conv-{c['id']}", on_click=open_conversation,
+                          args=(dog["id"], c["id"]), use_container_width=True,
+                          type="primary" if c["id"] == current else "tertiary")
+
+
 def consult_page(dog: dict) -> None:
     # 다른 메뉴에 다녀오면 Streamlit이 입력칸 값을 지웁니다. 따로 보관해 두었다가 되살립니다.
     if "location" not in st.session_state:
@@ -234,8 +280,11 @@ def consult_page(dog: dict) -> None:
     location = st.sidebar.text_input("내 위치 (병원 찾기용)", placeholder="예: 서울 강남구 역삼동",
                                      max_chars=200, key="location")
     st.session_state["saved_location"] = location
-    histories = st.session_state.setdefault("histories", {})
-    history = histories.setdefault(dog["id"], [])
+    conversation_list(dog)
+    conversation_id = st.session_state["conv_of"].get(dog["id"])
+    key = room_key(dog["id"], conversation_id)
+    history = load_room(key)
+    histories = st.session_state["histories"]
     if not history:
         st.caption(f"{plain(dog['name'])}의 증상을 아래 입력창에 적어 주세요. 위치를 적으면 근처 병원도 찾아 드립니다.")
     for msg in history:
@@ -253,20 +302,21 @@ def consult_page(dog: dict) -> None:
     text = st.chat_input(f"{dog['name']}의 증상을 적어 주세요", max_chars=2000, disabled=job is not None)
     if text and text.strip() and job is None:
         history.append({"role": "user", "data": text})
-        st.session_state["job"] = {"dog_id": dog["id"], "future": consult_runner().submit(
-            run_consult, {"dog_id": dog["id"], "message": text, "location": location or None})}
+        st.session_state["job"] = {"dog_id": dog["id"], "room": key, "future": consult_runner().submit(
+            run_consult, {"dog_id": dog["id"], "message": text, "location": location or None,
+                          "conversation_id": conversation_id})}
         st.rerun()
     if job is None:
         return
     if not job["future"].done():
-        if job["dog_id"] == dog["id"]:
+        if job["room"] == key:
             with st.chat_message("assistant"):
                 st.markdown("⏳ 상담 중입니다...")
         else:
-            st.info("다른 강아지의 상담이 끝나면 입력할 수 있습니다.")
+            st.info("다른 대화의 상담이 끝나면 입력할 수 있습니다.")
         time.sleep(0.5)
         st.rerun()
-    target = histories.setdefault(job["dog_id"], [])
+    target = histories.setdefault(job["room"], [])
     # 어떤 오류가 나도 job을 지워, 입력창이 잠긴 채로 남지 않게 합니다.
     del st.session_state["job"]
     try:
@@ -275,6 +325,13 @@ def consult_page(dog: dict) -> None:
         result = {"error": "예상하지 못한 오류가 났습니다. 잠시 뒤 다시 시도해 주세요."}
     if "data" in result:
         target.append({"role": "assistant", "data": result["data"]})
+        new_id = result["data"].get("conversation_id")
+        if job["room"][0] == "new" and new_id:
+            # 새 대화가 서버에 대화방으로 저장됐습니다. 이 대화방으로 옮기고 목록을 새로 불러옵니다.
+            histories[("conv", new_id)] = histories.pop(job["room"])
+            if st.session_state["conv_of"].get(job["dog_id"]) is None:
+                st.session_state["conv_of"][job["dog_id"]] = new_id
+        st.session_state.get("conv_lists", {}).pop(job["dog_id"], None)
     else:
         # 어떤 이유로 실패하든 안전 안내를 붙입니다. (5xx 문구에 이미 있으면 다시 붙이지 않습니다)
         msg = result["error"]
@@ -324,6 +381,9 @@ def records_page(dog: dict) -> None:
             show_sources(r["sources"])
             if r["hospitals"]:
                 st.caption("안내한 병원: " + ", ".join(plain(h["name"]) for h in r["hospitals"]))
+            if r.get("conversation_id"):
+                st.button("💬 이 대화 열기", key=f"open-{r['id']}", on_click=open_conversation,
+                          args=(dog["id"], r["conversation_id"]))
 
 
 # ---------- 화면 ----------

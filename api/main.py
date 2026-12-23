@@ -16,8 +16,8 @@ from .agent import AgentError, run_agent
 from .config import get_settings
 from .db import MemoryRepository, PostgresRepository
 from .hospitals import KakaoGeocoder
-from .models import ConsultIn, ConsultOut, Dog, DogIn, Record
-from .pipeline import DogNotFound, Services, consult
+from .models import ConsultIn, ConsultOut, Conversation, Dog, DogIn, Record
+from .pipeline import ConversationNotFound, DogNotFound, Services, consult
 from .rag import BGEM3Embedder
 
 log = logging.getLogger("hospital_galkka")
@@ -158,11 +158,29 @@ def list_records(dog_id: int, limit: int = Query(50, ge=1, le=1000),
     return s.repo.list_records(dog_id, limit)
 
 
+@app.get("/dogs/{dog_id}/conversations", response_model=list[Conversation])
+def list_conversations(dog_id: int, s: Services = Depends(get_services)) -> list[Conversation]:
+    """강아지의 대화방 목록 (최근 대화가 위)."""
+    if s.repo.get_dog(dog_id) is None:
+        raise HTTPException(404, "강아지를 찾을 수 없습니다.")
+    return s.repo.list_conversations(dog_id)
+
+
+@app.get("/conversations/{conversation_id}/turns", response_model=list[ConsultOut])
+def list_turns(conversation_id: int, s: Services = Depends(get_services)) -> list[ConsultOut]:
+    """대화방의 질문과 답 (오래된 순)."""
+    if s.repo.get_conversation(conversation_id) is None:
+        raise HTTPException(404, "대화를 찾을 수 없습니다.")
+    return s.repo.list_turns(conversation_id)
+
+
 @app.post("/consult", response_model=ConsultOut)
 def post_consult(req: ConsultIn, s: Services = Depends(get_services)) -> ConsultOut:
     try:
         return consult(req, s)
     except DogNotFound:
         raise HTTPException(404, "강아지를 찾을 수 없습니다.")
+    except ConversationNotFound:
+        raise HTTPException(404, "대화를 찾을 수 없습니다. 새 대화로 다시 시작해 주세요.")
     except AgentError as e:
         raise HTTPException(e.status_code, e.message)

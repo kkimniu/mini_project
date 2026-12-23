@@ -13,12 +13,14 @@ from typing import Callable
 
 from . import rules
 from .agent import AgentResult
-from .db import Repository
+from .db import Repository, conversation_title
 from .hospitals import KakaoError, search_hospitals
 from .models import ConsultIn, ConsultOut, Dog, Record, Source
 from .rag import Embedder, search_vet_docs
 
 PROFILE_DAYS = 7
+HISTORY_TURNS = 6  # AI에게 함께 보내는 같은 대화방의 최근 턴 수
+HISTORY_ANSWER_CHARS = 300  # 앞 답변은 앞부분만 보냅니다. (비용과 길이 때문)
 NEAR_RADIUS_KM = 5.0
 FAR_RADIUS_KM = 30.0  # 5km 안에 병원이 없을 때(시골 등) 넓혀 찾는 거리
 HOSPITALS_SHOWN = 5
@@ -81,6 +83,23 @@ class DogNotFound(LookupError):
     pass
 
 
+class ConversationNotFound(LookupError):
+    pass
+
+
+def with_history(message: str, history: list) -> str:
+    """같은 대화방의 앞 내용을 붙여 AI에게 보낼 글을 만듭니다. 앞 내용이 없으면 메시지 그대로입니다."""
+    if not history:
+        return message
+    lines = ["[같은 대화의 앞 내용] (오래된 순)"]
+    for t in history:
+        answer = " ".join(t.answer.split())
+        if len(answer) > HISTORY_ANSWER_CHARS:
+            answer = answer[:HISTORY_ANSWER_CHARS] + "…"
+        lines += [f"보호자: {t.message}", f"도우미({t.level}): {answer}"]
+    return "\n".join(lines) + f"\n\n[이번 메시지]\n{message}"
+
+
 @dataclass
 class Services:
     repo: Repository
@@ -127,6 +146,11 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
     dog = s.repo.get_dog(req.dog_id)
     if dog is None:
         raise DogNotFound(req.dog_id)
+    conv = None
+    if req.conversation_id is not None:
+        conv = s.repo.get_conversation(req.conversation_id)
+        if conv is None or conv.dog_id != dog.id:
+            raise ConversationNotFound(req.conversation_id)
 
     symptoms = rules.extract_symptoms(req.message)
     rule = rules.check_emergency(req.message, dog.name)
@@ -147,7 +171,9 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
             "search_vet_docs": lambda tool_input: search_vet_docs(
                 tool_input["query"], s.repo, s.embedder, s.rag_top_k, s.rag_min_score),
         }
-        result = s.agent(req.message, tools)
+        # 응급 규칙과 증상 추출은 이번 메시지만 보고, AI에게는 같은 대화방의 앞 내용도 함께 보냅니다.
+        history = s.repo.list_turns(conv.id)[-HISTORY_TURNS:] if conv else []
+        result = s.agent(with_history(req.message, history), tools)
         level, answer, reasons = result.level, result.answer, list(result.reasons)
         related = result.related
         question_only = result.question_only
@@ -221,5 +247,11 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
         level=level, answer=answer, reasons=reasons, sources=sources,
         hospitals=hospitals, rule=rule.name if rule else None,
     )
+    # 대화방은 상담이 끝난 뒤에 만듭니다. 상담이 실패하면 빈 대화방이 생기지 않습니다.
+    if conv is None:
+        conv = s.repo.create_conversation(dog.id, conversation_title(req.message), now)
+    record = record.model_copy(update={"conversation_id": conv.id})
     saved = s.repo.save_record(record) if save else record
-    return ConsultOut(**saved.model_dump(), notice=notice, location_label=location_label)
+    out = ConsultOut(**saved.model_dump(), notice=notice, location_label=location_label)
+    s.repo.add_turn(conv.id, out)  # 기록에 남지 않는 질문도 대화에는 남깁니다.
+    return out

@@ -46,6 +46,7 @@ class Dog(DogIn):
 class ConsultIn(BaseModel):
     dog_id: int
     message: str = Field(min_length=1, max_length=2000)
+    conversation_id: int | None = Field(default=None, description="이어서 할 대화방. 비우면 새 대화방을 만듭니다")
     location: str | None = Field(
         default=None, max_length=200, description="병원 검색용 주소나 동네 이름"
     )
@@ -91,9 +92,20 @@ class Record(BaseModel):
     sources: list[Source] = []
     hospitals: list[Hospital] = []
     rule: str | None = None
+    conversation_id: int | None = None
 
 
 class ConsultOut(Record):
     disclaimer: str = DISCLAIMER
     notice: str | None = None
     location_label: str | None = None  # 병원을 찾은 기준 위치 (카카오가 찾은 주소)
+
+
+class Conversation(BaseModel):
+    """대화방 하나."""
+
+    id: int
+    dog_id: int
+    title: str
+    created_at: datetime
+    updated_at: datetime

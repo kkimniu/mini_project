@@ -212,3 +212,43 @@ def test_concurrent_requests_right_after_reconnect(repo):
         saved = admin.execute("SELECT count(*) FROM consultations").fetchone()[0]
     assert errors == [] and saved == 10
     assert repo.search_docs(unit_vec(0), 1)
+
+
+def test_conversation_flow_with_real_db(repo):
+    """대화방 만들기 → 이어서 상담 → 목록·내용 불러오기 (실제 DB)."""
+    repo.create_dog(DogIn(name="콩이"))
+    s = Services(repo=repo, embedder=FakeEmbedder(), agent=FakeAgent())
+    first = consult(ConsultIn(dog_id=1, message="노란 토를 했어요"), s, NOW)
+    second = consult(ConsultIn(dog_id=1, message="그럼 밥은 언제 줘요?", conversation_id=first.conversation_id),
+                     s, NOW + timedelta(minutes=5))
+    assert second.conversation_id == first.conversation_id
+    assert "보호자: 노란 토를 했어요" in s.agent.calls[-1]
+    convs = repo.list_conversations(1)
+    assert len(convs) == 1 and convs[0].title == "노란 토를 했어요"
+    assert convs[0].updated_at == NOW + timedelta(minutes=5)
+    turns = repo.list_turns(first.conversation_id)
+    assert [t.message for t in turns] == ["노란 토를 했어요", "그럼 밥은 언제 줘요?"]
+    assert turns[0].disclaimer and turns[0].conversation_id == first.conversation_id
+    assert all(r.conversation_id == first.conversation_id for r in repo.list_records(1))
+
+
+def test_old_records_move_to_conversations_once(repo):
+    """대화방이 생기기 전의 기록은 init_schema가 기록 1건 = 대화방 1개로 옮깁니다. 두 번 해도 늘지 않습니다."""
+    dog = repo.create_dog(DogIn(name="콩이"))
+    for i in range(2):
+        repo.save_record(make_record(dog.id, NOW - timedelta(days=i), message=f"예전 기록 {i}"))
+    repo.init_schema()
+    repo.init_schema()
+    convs = repo.list_conversations(dog.id)
+    assert sorted(c.title for c in convs) == ["예전 기록 0", "예전 기록 1"]
+    assert all(r.conversation_id for r in repo.list_records(dog.id))
+    assert [t.message for t in repo.list_turns(convs[0].id)] == ["예전 기록 0"]
+
+
+def test_deleting_dog_removes_its_conversations(repo):
+    dog = repo.create_dog(DogIn(name="콩이"))
+    s = Services(repo=repo, embedder=FakeEmbedder(), agent=FakeAgent())
+    out = consult(ConsultIn(dog_id=dog.id, message="노란 토를 했어요"), s, NOW)
+    repo.conn.execute("DELETE FROM dogs WHERE id = %s", (dog.id,))
+    assert repo.get_conversation(out.conversation_id) is None
+    assert repo.list_turns(out.conversation_id) == []

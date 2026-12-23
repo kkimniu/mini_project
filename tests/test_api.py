@@ -74,3 +74,23 @@ def test_records_of_unknown_dog_is_404(services):
         assert TestClient(app).get("/dogs/9999/records").status_code == 404
     finally:
         app.dependency_overrides.clear()
+
+
+def test_conversation_api(services):
+    app.dependency_overrides[get_services] = lambda: services
+    try:
+        c = TestClient(app)
+        first = c.post("/consult", json={"dog_id": 1, "message": "노란 토를 했어요"}).json()
+        cid = first["conversation_id"]
+        r = c.post("/consult", json={"dog_id": 1, "message": "그럼 밥은요?", "conversation_id": cid})
+        assert r.status_code == 200 and r.json()["conversation_id"] == cid
+        convs = c.get("/dogs/1/conversations").json()
+        assert [x["id"] for x in convs] == [cid] and convs[0]["title"] == "노란 토를 했어요"
+        turns = c.get(f"/conversations/{cid}/turns").json()
+        assert [t["message"] for t in turns] == ["노란 토를 했어요", "그럼 밥은요?"]
+        assert c.get("/dogs/99/conversations").status_code == 404
+        assert c.get("/conversations/999/turns").status_code == 404
+        bad = c.post("/consult", json={"dog_id": 1, "message": "또 토했어요", "conversation_id": 999})
+        assert bad.status_code == 404 and "대화를 찾을 수 없습니다" in bad.json()["detail"]
+    finally:
+        app.dependency_overrides.clear()
