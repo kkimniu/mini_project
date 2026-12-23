@@ -499,3 +499,25 @@ def test_bloat_and_gave_it_are_emergency(text):
 def test_symptom_false_matches_round11(text, symptoms):
     """새 증상 키워드가 상관없는 말이나 부정에 걸리지 않게 합니다. (11차 점검)"""
     assert rules.extract_symptoms(text) == symptoms
+
+
+@pytest.mark.parametrize("text, rule", [
+    ("지혈이 안 돼요", "출혈이 멈추지 않음"), ("숨쉬는 걸 힘들어해요", "호흡 곤란"), ("숨을 힘들게 쉬어요", "호흡 곤란"),
+    ("계단에서 굴러떨어졌어요", "사고·추락"), ("혈압약을 먹었어요", "사람 약 섭취"), ("수면제를 먹었어요", "사람 약 섭취"),
+    ("아빠 당뇨약 먹었어요", "사람 약 섭취"), ("사람 먹는 약을 먹었어요", "사람 약 섭취"),
+    ("엄마가 먹던 약을 삼켰어요", "사람 약 섭취"),
+])
+def test_more_emergency_phrasings(text, rule):
+    """같은 뜻 다른 표현을 응급으로 잡습니다. (12차 점검)"""
+    r = rules.check_emergency(text)
+    assert r is not None and r.name == rule
+
+
+@pytest.mark.parametrize("text", [
+    "심장사상충약을 먹었어요", "약을 먹었는데도 낫지 않아요", "구충제를 먹였어요", "제가 약을 먹였어요",
+    "엄마가 약을 먹였어요", "지혈은 잘 됐어요", "숨쉬는 건 괜찮아요", "수면제 먹여도 되나요?", "혈압약 안 먹었어요",
+    "소파에서 굴러떨어졌어요",
+])
+def test_dog_medicine_and_denials_are_not_emergency(text):
+    """강아지가 원래 먹는 약, 부정, 질문은 응급 규칙에 걸지 않습니다."""
+    assert rules.check_emergency(text) is None

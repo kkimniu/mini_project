@@ -324,3 +324,45 @@ def test_room_moves_when_server_gives_new_id(monkeypatch):
     _send(at, "언제부터 봐야 해요?")
     assert [s["conversation_id"] for s in sent] == [5, 9]
     assert len(at.chat_message) == 4
+
+
+def test_dog_select_labels_are_unique():
+    """이름이 같은 강아지는 견종과 번호를 붙여 선택칸 글자가 겹치지 않게 합니다. (12차 점검)"""
+    import ast
+    tree = ast.parse(open(APP, encoding="utf8").read())
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "dog_select_labels")
+    ns: dict = {}
+    exec(compile(ast.Module([fn], []), APP, "exec"), ns)
+    labels = ns["dog_select_labels"]([{"id": 1, "name": "콩이", "breed": "말티즈"}, {"id": 2, "name": "콩이", "breed": None},
+                                      {"id": 3, "name": "초코", "breed": "푸들"}])
+    assert labels == {1: "콩이 (말티즈 · 1번)", 2: "콩이 (2번)", 3: "초코"}
+
+
+def test_same_name_dogs_consult_the_chosen_one(monkeypatch):
+    """'콩이'가 둘이어도 고른 강아지로 상담이 갑니다. (전에는 늘 마지막 콩이로 감)"""
+    dogs = [{"id": 1, "name": "콩이", "breed": "말티즈", "age_years": 3, "weight_kg": 3},
+            {"id": 2, "name": "콩이", "breed": "진돗개", "age_years": 12, "weight_kg": 20}]
+    sent = []
+
+    def fake(method, url, timeout=None, **kw):
+        path = httpx.URL(url).path
+        if path == "/dogs":
+            return Resp(200, dogs)
+        if path == "/consult":
+            sent.append(kw["json"]["dog_id"])
+            return Resp(200, {**_turn(kw["json"]["message"], 3), "dog_id": kw["json"]["dog_id"]})
+        return Resp(200, [])
+
+    monkeypatch.setattr(httpx, "request", fake)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    at.sidebar.radio[0].set_value("증상 기록")
+    at.run()
+    assert at.session_state["dog_id"] == 1  # 메뉴만 눌러도 다른 콩이로 바뀌지 않음
+    at.sidebar.radio[0].set_value("증상 상담")
+    at.sidebar.selectbox[0].set_value(2)
+    at.run()
+    at.sidebar.selectbox[0].set_value(1)
+    at.run()
+    _send(at, "토했어요")
+    assert sent == [1]

@@ -7,6 +7,7 @@
 import json
 import math
 import threading
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
@@ -39,6 +40,7 @@ class Repository(Protocol):
     def list_conversations(self, dog_id: int) -> list[Conversation]: ...
     def add_turn(self, conversation_id: int, result: ConsultOut) -> None: ...
     def list_turns(self, conversation_id: int) -> list[ConsultOut]: ...
+    def atomic(self): ...  # 안의 저장을 모두 하거나 하나도 하지 않습니다.
     def search_docs(self, embedding: list[float], k: int) -> list[VetDoc]: ...
     def add_doc(self, title: str, question: str | None, answer: str,
                 source_name: str, source_url: str | None, embedding: list[float]) -> int: ...
@@ -63,6 +65,11 @@ def _cosine(a: list[float], b: list[float]) -> float:
 
 
 class MemoryRepository:
+    @contextmanager
+    def atomic(self):
+        """메모리 저장소는 시험·DB 없이 켤 때만 씁니다. 되돌리기는 하지 않습니다."""
+        yield
+
     def __init__(self) -> None:
         self.dogs: dict[int, Dog] = {}
         self.records: list[Record] = []
@@ -147,6 +154,7 @@ class PostgresRepository:
     def __init__(self, database_url: str) -> None:
         self.database_url = database_url
         self._reconnect_lock = threading.Lock()
+        self._local = threading.local()  # atomic() 안에서 이 스레드만 쓰는 연결
         self.conn = self._new_connection()
 
     def _new_connection(self):
@@ -169,6 +177,8 @@ class PostgresRepository:
         """
         import psycopg
 
+        if (own := getattr(self._local, "conn", None)) is not None:
+            return own.execute(query, params)  # 트랜잭션 안에서는 다시 연결하지 않고 오류를 그대로 냅니다.
         conn = self.conn
         try:
             return conn.execute(query, params)
@@ -180,6 +190,22 @@ class PostgresRepository:
                     self.conn = self._new_connection()  # DB가 아직 꺼져 있으면 여기서 오류가 납니다.
                     conn.close()
             return self.conn.execute(query, params)
+
+    @contextmanager
+    def atomic(self):
+        """안의 저장을 모두 하거나, 중간에 오류가 나면 하나도 하지 않습니다.
+
+        여러 요청이 같은 연결을 나눠 쓰므로, 그 연결에서 트랜잭션을 열면 다른 요청의 저장까지 묶입니다.
+        그래서 이 스레드만 쓰는 연결을 잠깐 새로 열어 씁니다.
+        """
+        conn = self._new_connection()
+        self._local.conn = conn
+        try:
+            with conn.transaction():
+                yield
+        finally:
+            self._local.conn = None
+            conn.close()
 
     def init_schema(self) -> None:
         """표를 만들고 옛 기록을 대화방으로 옮깁니다.

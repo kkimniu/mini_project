@@ -206,6 +206,8 @@ def refers_to_eating(message: str, dog_name: str = "") -> bool:
     '그거 먹고 싶어해요' 같은 물음, '먹었냐고요? 아니요' 같은 부정은 False.
     """
     name = re.escape(dog_name.strip()) if dog_name.strip() else "(?!)"
+    # 공백을 먼저 한 칸으로 줄입니다. 공백이 길게 이어지면 아래 정규식이 아주 오래 걸립니다. ('네' + 공백 200칸 → 4분 넘게)
+    message = " ".join(message.split())
     message = re.sub(_SUBJECT_RE.format(name=name), "", message, count=1)
     m = _REFER_ATE_RE.search(message)
     if not m or _ATE_DENIED_AFTER_RE.search(message[m.end():]):
@@ -400,10 +402,13 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
     if room_notice:
         notice = f"{room_notice} {notice}" if notice else room_notice
     # 대화방은 상담이 끝난 뒤에 만듭니다. 상담이 실패하면 빈 대화방이 생기지 않습니다.
-    if conv is None:
-        conv = s.repo.create_conversation(dog.id, conversation_title(req.message), now)
-    record = record.model_copy(update={"conversation_id": conv.id})
-    saved = s.repo.save_record(record) if save else record
-    out = ConsultOut(**saved.model_dump(), notice=notice, location_label=location_label)
-    s.repo.add_turn(conv.id, out)  # 기록에 남지 않는 질문도 대화에는 남깁니다.
+    # 대화방·기록·대화 저장은 한 번에 합니다. 중간에 DB 오류가 나면 아무것도 남지 않습니다.
+    # (기록만 남으면 보호자는 오류를 받았는데 반복 규칙에는 세어집니다)
+    with s.repo.atomic():
+        if conv is None:
+            conv = s.repo.create_conversation(dog.id, conversation_title(req.message), now)
+        record = record.model_copy(update={"conversation_id": conv.id})
+        saved = s.repo.save_record(record) if save else record
+        out = ConsultOut(**saved.model_dump(), notice=notice, location_label=location_label)
+        s.repo.add_turn(conv.id, out)  # 기록에 남지 않는 질문도 대화에는 남깁니다.
     return out

@@ -272,3 +272,48 @@ def test_backfill_runs_once_when_two_start_together(repo):
     assert len(repo.list_conversations(dog.id)) == 30
     n = repo.conn.execute("SELECT count(*) AS n FROM chat_turns").fetchone()["n"]
     assert n == 30
+
+
+def test_failed_save_leaves_nothing(repo, monkeypatch):
+    """대화 저장이 실패하면 대화방과 기록도 남지 않습니다. 다시 시도해도 반복 규칙에 세지 않습니다. (12차 점검)"""
+    import psycopg
+    repo.create_dog(DogIn(name="콩이"))
+    s = Services(repo=repo, embedder=FakeEmbedder(), agent=FakeAgent())
+    real_add_turn = repo.add_turn
+
+    def broken(*a, **kw):
+        raise psycopg.OperationalError("저장 실패 흉내")
+
+    monkeypatch.setattr(repo, "add_turn", broken)
+    for i in range(3):
+        with pytest.raises(psycopg.OperationalError):
+            consult(ConsultIn(dog_id=1, message="아침에 토했어요"), s, NOW + timedelta(minutes=i))
+    assert repo.list_records(1) == [] and repo.list_conversations(1) == []
+    monkeypatch.setattr(repo, "add_turn", real_add_turn)
+    out = consult(ConsultIn(dog_id=1, message="아침에 토했어요"), s, NOW + timedelta(minutes=5))
+    assert out.level == "관찰" and len(repo.list_records(1)) == 1 and len(repo.list_turns(out.conversation_id)) == 1
+
+
+def test_atomic_does_not_take_other_threads_writes(repo):
+    """한 요청의 저장이 실패해 되돌려도, 그동안 다른 요청이 저장한 것은 남습니다."""
+    import threading
+    repo.create_dog(DogIn(name="콩이"))
+    inside, done = threading.Event(), threading.Event()
+
+    def failing_save():
+        try:
+            with repo.atomic():
+                repo.create_conversation(1, "실패할 방", NOW)
+                inside.set()
+                done.wait(5)
+                raise RuntimeError("되돌리기")
+        except RuntimeError:
+            pass
+
+    t = threading.Thread(target=failing_save)
+    t.start()
+    inside.wait(5)
+    repo.create_conversation(1, "다른 요청의 방", NOW)  # 같은 시간에 다른 스레드에서 저장
+    done.set()
+    t.join()
+    assert [c.title for c in repo.list_conversations(1)] == ["다른 요청의 방"]
