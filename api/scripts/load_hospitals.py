@@ -16,8 +16,7 @@ import argparse
 import csv
 from pathlib import Path
 
-from ..config import get_settings
-from ..db import PostgresRepository
+from ._db import open_repo
 
 
 def main() -> None:
@@ -38,8 +37,7 @@ def main() -> None:
     from pyproj import Transformer
 
     to_wgs84 = None if a.crs.upper() == "EPSG:4326" else Transformer.from_crs(a.crs, "EPSG:4326", always_xy=True)
-    st = get_settings()
-    repo = PostgresRepository(st.database_url)
+    repo = open_repo()
     repo.init_schema()
 
     added = skipped = 0

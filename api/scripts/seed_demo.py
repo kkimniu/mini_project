@@ -61,24 +61,12 @@ def main() -> int:
     p.add_argument("--reset", action="store_true", help="데모 데이터를 지우고 다시 넣습니다")
     a = p.parse_args()
 
-    from ..config import get_settings
-
-    url = get_settings().database_url
-    if not url:
-        print("DATABASE_URL이 없습니다. .env에 DATABASE_URL을 적고 다시 실행해 주세요.\n"
-              "예: DATABASE_URL=postgresql://postgres:비밀번호@localhost:5432/hospital_galkka",
-              file=sys.stderr)
-        return 1
-
-    from ..db import PostgresRepository
+    from ._db import open_repo
 
     try:
-        repo = PostgresRepository(url)
-    except Exception:  # 오류 문장에 비밀번호 조각이 섞일 수 있어 그대로 보여 주지 않습니다.
-        print("데이터베이스에 연결하지 못했습니다. PostgreSQL이 켜져 있는지, DATABASE_URL의 주소와 비밀번호가 맞는지 확인해 주세요.\n"
-              "비밀번호에 @ : / 같은 특수문자가 있으면 URL 인코딩해야 합니다. (예: @ → %40)",
-              file=sys.stderr)
-        return 1
+        repo = open_repo()
+    except SystemExit as e:
+        return e.code
     repo.init_schema()
 
     if a.reset:

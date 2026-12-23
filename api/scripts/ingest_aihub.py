@@ -13,8 +13,7 @@ import json
 import time
 from pathlib import Path
 
-from ..config import get_settings
-from ..db import PostgresRepository
+from ._db import open_repo
 from ..rag import BGEM3Embedder
 
 SOURCE_NAME = "AI Hub 반려견 성장 및 질병 관련 말뭉치"
@@ -99,8 +98,7 @@ def main() -> None:
     keywords = [k for k in a.keywords.split(",") if k]
     q_keys, a_keys = a.question_keys.split(","), a.answer_keys.split(",")
 
-    st = get_settings()
-    repo = PostgresRepository(st.database_url)
+    repo = open_repo()
     repo.init_schema()
     # 이미 넣은 질문은 건너뜁니다. 중간에 멈춰도 다시 실행하면 이어서 넣고, 중복도 생기지 않습니다.
     existing = {r["question"] for r in repo.conn.execute(

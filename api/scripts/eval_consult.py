@@ -63,9 +63,19 @@ def main() -> None:
         print("시험 질문 파일에 잘못된 값이 있어 시작하지 않았습니다.\n" + "\n".join(problems))
         return
 
+    from ..db import PostgresRepository
     from ..main import get_services
+    from ._db import CONNECT_FAIL, NO_URL
 
-    s = get_services()
+    # 시험용 강아지를 DB에서 지우므로 PostgreSQL이 필요합니다. AI를 부르기 전에 확인합니다.
+    try:
+        s = get_services()
+    except Exception:
+        print(CONNECT_FAIL)
+        return
+    if not isinstance(s.repo, PostgresRepository):
+        print(NO_URL)
+        return
 
     rows = []
     for c in cases:

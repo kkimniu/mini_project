@@ -27,6 +27,8 @@ HOSPITALS_FETCHED = 20  # 아래로 내릴 병원이 있어도 5곳을 채우도
 DOG_WORDS = ("강아지", "도그", "독", "퍼피", "개")
 GENERAL_WORDS = ("내과", "외과", "수술", "종합", "메디컬", "의료센터", "24시", "양한방", "양·한방")  # 양한방: 일반 진료 + 한방
 SPECIALTY_WORDS = ("치과", "안과", "피부", "스킨", "한방", "재활", "행동클리닉", "행동의학")
+# 소·돼지·닭 같은 산업동물 병원이나 검사 센터로 보이는 이름입니다. '○○가축병원'은 강아지도 보는 곳이 많아 빼지 않고 조금만 내립니다.
+LIVESTOCK_WORDS = ("산업동물", "양돈", "축협", "축산", "유우", "가금", "혈액", "영상진단")
 NO_LOCATION_NOTICE = "위치를 입력하면 근처 동물병원을 찾아 드립니다."
 NO_KAKAO_NOTICE = "위치 검색 설정(카카오 키)이 없어 병원 안내를 할 수 없습니다. 가까운 동물병원에 직접 문의해 주세요."
 KAKAO_FAIL_NOTICE = "병원 안내를 가져오지 못했습니다. 가까운 동물병원에 직접 문의해 주세요."
@@ -46,20 +48,32 @@ def specialty_only(name: str) -> bool:
     return any(w in name for w in SPECIALTY_WORDS) and not any(w in name for w in GENERAL_WORDS)
 
 
+def livestock_only(name: str) -> bool:
+    """산업동물 병원이나 검사 센터로 보이면 True."""
+    return any(w in name for w in LIVESTOCK_WORDS)
+
+
 def fits_dog(h, level: str) -> bool:
-    """이 응급도에서 강아지를 데려갈 수 있는 병원이면 True."""
-    return not cat_only(h.name) and not (level == "응급" and "출장" in h.name)
+    """이 응급도에서 강아지를 데려갈 수 있는 병원이면 True.
+
+    응급이면 출장 진료만 하는 곳, 치과·안과 같은 전문 진료과만 하는 곳도 세지 않습니다.
+    """
+    if cat_only(h.name) or livestock_only(h.name):
+        return False
+    return level != "응급" or ("출장" not in h.name and not specialty_only(h.name))
 
 
 def order_hospitals(hospitals: list, level: str) -> list:
     """응급도에 맞게 병원 순서를 바꿉니다. 같은 무리 안에서는 거리순을 유지합니다.
 
-    고양이 전용 병원은 늘 아래로. 응급이면 출장·전문 진료과 병원도 아래로, '24시' 병원은 위로.
+    고양이 전용·산업동물 병원은 늘 아래로, '가축병원'은 조금 아래로.
+    응급이면 출장·전문 진료과 병원도 아래로, '24시' 병원은 위로.
     """
     if level == "응급":
-        key = lambda h: ("출장" in h.name, cat_only(h.name), specialty_only(h.name), "24시" not in h.name)
+        key = lambda h: ("출장" in h.name, cat_only(h.name) or livestock_only(h.name), specialty_only(h.name),
+                         "가축병원" in h.name, "24시" not in h.name)
     else:
-        key = lambda h: cat_only(h.name)
+        key = lambda h: (cat_only(h.name) or livestock_only(h.name), "가축병원" in h.name)
     return sorted(hospitals, key=key)[:HOSPITALS_SHOWN]
 
 
@@ -150,7 +164,8 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
     reasons.append(f"강아지 정보: {dog_summary(dog)}")
 
     # 3. 반복 규칙 (관계없는 질문, 묻기만 한 질문에는 적용하지 않고 기록에도 남기지 않습니다)
-    save = related and not question_only
+    # 단, 이 강아지의 일을 '응급'으로 판정했으면 놓치지 않게 늘 기록합니다.
+    save = related and (not question_only or level == "응급")
     if save:
         recent = s.repo.records_since(dog.id, now - rules.REPEAT_WINDOW)
         level, repeat_reason = rules.apply_repeat_rule(
@@ -179,7 +194,7 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
                     hospitals = search_hospitals(s.repo, place["lat"], place["lon"], NEAR_RADIUS_KM,
                                                  HOSPITALS_FETCHED)
                     # 5km 안에 강아지를 볼 수 있는 병원이 없으면 30km까지 넓혀 찾습니다.
-                    # (고양이 전용 병원, 응급일 때 출장 진료만 하는 곳은 세지 않습니다)
+                    # (고양이 전용·산업동물 병원, 응급일 때 출장·전문 진료과만 하는 곳은 세지 않습니다)
                     far = not any(fits_dog(h, level) for h in hospitals)
                     if far:
                         hospitals = search_hospitals(s.repo, place["lat"], place["lon"], FAR_RADIUS_KM,

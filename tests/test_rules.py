@@ -395,3 +395,36 @@ def test_choco_name_is_not_chocolate_food():
 @pytest.mark.parametrize("text", ["구토는 아닌 것 같아요", "설사는 아닌 것 같아요", "기침 아냐"])
 def test_symptom_not_recorded_when_denied(text):
     assert rules.extract_symptoms(text) == []
+
+
+@pytest.mark.parametrize("text", [
+    "구토나 설사는 없어요", "구토, 설사 없어요", "토한 적 없어요", "설사한 적은 없어요",
+    "구토는 멈췄어요", "설사는 나았어요", "기침은 좋아졌어요", "구토 증상은 사라졌어요",
+    "호흡이 정상이에요", "숨이 안 차요", "숨소리는 괜찮아요", "약을 안 먹어요", "밥을 안 줬어요",
+    "기침 소리는 안 나요", "설사 기미는 없어요",
+])
+def test_round7_denied_or_recovered_symptoms_not_recorded(text):
+    assert rules.extract_symptoms(text) == []
+
+
+@pytest.mark.parametrize("text, symptoms", [
+    ("구토와 설사를 해요", ["구토", "설사"]), ("구토와 기운 없어요", ["구토", "무기력"]),
+    ("구토하고 설사는 없어요", ["구토"]), ("설사 나았다가 다시 해요", ["설사"]),
+    ("구토는 멈췄는데 설사해요", ["설사"]), ("숨이 차요", ["호흡 이상"]), ("숨이 안 쉬어져요", ["호흡 이상"]),
+    ("밥을 안 먹어요", ["식욕 부진"]), ("설사가 멈추지 않아요", ["설사"]),
+])
+def test_round7_real_symptoms_kept(text, symptoms):
+    assert rules.extract_symptoms(text) == symptoms
+
+
+@pytest.mark.parametrize("text", [
+    "숨을 거의 못 쉬어요", "숨을 전혀 못 쉬어요", "소변을 전혀 못 봐요", "오줌을 아예 못 싸요",
+    "피가 계속 나요", "상처에서 피가 계속 나고 안 멈춰요",
+])
+def test_round7_emergencies_are_caught(text):
+    assert rules.check_emergency(text) is not None
+
+
+@pytest.mark.parametrize("text", ["피가 났었는데 멈췄어요", "피가 조금 났어요"])
+def test_round7_stopped_bleeding_goes_to_ai(text):
+    assert rules.check_emergency(text) is None
