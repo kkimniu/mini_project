@@ -1,5 +1,7 @@
 """근처 동물병원 찾기: 카카오 로컬 API로 위치를 좌표로 바꾸고, DB에서 가까운 병원을 찾습니다."""
 
+import math
+
 import httpx
 
 from .db import Repository
@@ -31,8 +33,12 @@ class KakaoGeocoder:
                 docs = res.json().get("documents", [])
                 if docs:
                     d = docs[0]
+                    lat, lon = float(d["y"]), float(d["x"])
+                    if not (math.isfinite(lat) and math.isfinite(lon)
+                            and -90 <= lat <= 90 and -180 <= lon <= 180):
+                        raise ValueError("좌표가 올바르지 않습니다.")
                     label = d.get("address_name") or d.get("place_name") or query
-                    return {"lat": float(d["y"]), "lon": float(d["x"]), "label": label}
+                    return {"lat": lat, "lon": lon, "label": label}
             except httpx.HTTPStatusError as e:
                 if e.response.status_code == 401:
                     raise KakaoError("카카오 API 키가 올바르지 않아 위치를 찾지 못했습니다.") from e
@@ -42,7 +48,7 @@ class KakaoGeocoder:
                 raise KakaoError("카카오 위치 검색에 실패했습니다.") from e
             except httpx.HTTPError as e:  # 시간 초과, 연결 실패 등
                 raise KakaoError("카카오 위치 검색에 연결하지 못했습니다.") from e
-            except (ValueError, KeyError, TypeError) as e:  # JSON이 아니거나 모양이 다름
+            except (ValueError, KeyError, TypeError, AttributeError, IndexError) as e:  # JSON이 아니거나 모양이 다름
                 raise KakaoError("카카오 위치 검색 결과를 읽지 못했습니다.") from e
         return None
 

@@ -29,17 +29,43 @@ DOGS = {
 }
 
 
+def load_cases(path: Path, ids: set[str]) -> list[dict]:
+    """시험 질문을 읽습니다. 엑셀에서 저장한 UTF-8(BOM) 파일도 읽습니다."""
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        return [c for c in csv.DictReader(f) if not ids or c["id"] in ids]
+
+
+def case_problems(cases: list[dict]) -> list[str]:
+    """돈이 드는 상담을 시작하기 전에 값의 오타를 찾습니다."""
+    problems = []
+    for c in cases:
+        if c.get("dog") not in DOGS:
+            problems.append(f"{c.get('id')}번: dog 값 '{c.get('dog')}'은(는) {', '.join(DOGS)} 중 하나여야 합니다.")
+        for col in ("min_level", "max_level"):
+            if c.get(col) not in LEVELS:
+                problems.append(f"{c.get('id')}번: {col} 값 '{c.get(col)}'은(는) {', '.join(LEVELS)} 중 하나여야 합니다.")
+    return problems
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--ids", default="", help="쉼표로 구분한 id. 비우면 전부")
     p.add_argument("--location", default="강남역")
     a = p.parse_args()
 
+    ids = {i for i in a.ids.split(",") if i}
+    cases = load_cases(CASES, ids)
+    if not cases:
+        print("돌릴 시험 질문이 없습니다. --ids 값을 확인해 주세요.")
+        return
+    problems = case_problems(cases)
+    if problems:
+        print("시험 질문 파일에 잘못된 값이 있어 시작하지 않았습니다.\n" + "\n".join(problems))
+        return
+
     from ..main import get_services
 
     s = get_services()
-    ids = {i for i in a.ids.split(",") if i}
-    cases = [c for c in csv.DictReader(CASES.open(encoding="utf-8")) if not ids or c["id"] in ids]
 
     rows = []
     for c in cases:

@@ -6,6 +6,7 @@
 
 import json
 import math
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
@@ -111,27 +112,38 @@ class MemoryRepository:
 class PostgresRepository:
     def __init__(self, database_url: str) -> None:
         self.database_url = database_url
-        self._connect()
+        self._reconnect_lock = threading.Lock()
+        self.conn = self._new_connection()
 
-    def _connect(self) -> None:
+    def _new_connection(self):
+        """새 연결을 만들고 pgvector 준비까지 끝낸 뒤 돌려줍니다."""
         import psycopg
         from pgvector.psycopg import register_vector
         from psycopg.rows import dict_row
 
-        self.conn = psycopg.connect(self.database_url, autocommit=True, row_factory=dict_row)
-        self.conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
-        register_vector(self.conn)
+        conn = psycopg.connect(self.database_url, autocommit=True, row_factory=dict_row)
+        conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+        register_vector(conn)
+        return conn
 
     def _execute(self, query: str, params=None):
-        """DB를 다시 켜서 연결이 끊겼으면 새로 연결하고 한 번 더 시도합니다."""
+        """DB를 다시 켜서 연결이 끊겼으면 새로 연결하고 한 번 더 시도합니다.
+
+        요청은 여러 스레드에서 동시에 옵니다. 새 연결은 준비를 다 끝낸 뒤에 바꿔 끼우고,
+        여러 스레드가 동시에 끊긴 것을 알아도 한 번만 다시 연결합니다.
+        """
         import psycopg
 
+        conn = self.conn
         try:
-            return self.conn.execute(query, params)
+            return conn.execute(query, params)
         except psycopg.OperationalError:
-            if not (self.conn.closed or self.conn.broken):
+            if not (conn.closed or conn.broken):
                 raise
-            self._connect()  # DB가 아직 꺼져 있으면 여기서 오류가 납니다.
+            with self._reconnect_lock:
+                if self.conn is conn:  # 다른 스레드가 이미 바꿨으면 그 연결을 씁니다.
+                    self.conn = self._new_connection()  # DB가 아직 꺼져 있으면 여기서 오류가 납니다.
+                    conn.close()
             return self.conn.execute(query, params)
 
     def init_schema(self) -> None:

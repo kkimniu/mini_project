@@ -22,10 +22,10 @@ class Settings:
 def get_settings() -> Settings:
     return Settings(
         anthropic_api_key=os.getenv("ANTHROPIC_API_KEY") or None,
-        claude_model=os.getenv("CLAUDE_MODEL", "claude-haiku-5-5"),
+        claude_model=os.getenv("CLAUDE_MODEL") or "claude-haiku-5-5",
         database_url=os.getenv("DATABASE_URL") or None,
         kakao_rest_api_key=os.getenv("KAKAO_REST_API_KEY") or None,
-        embedding_model=os.getenv("EMBEDDING_MODEL", "BAAI/bge-m3"),
-        rag_min_score=float(os.getenv("RAG_MIN_SCORE", "0.55")),
-        rag_top_k=int(os.getenv("RAG_TOP_K", "4")),
+        embedding_model=os.getenv("EMBEDDING_MODEL") or "BAAI/bge-m3",
+        rag_min_score=float(os.getenv("RAG_MIN_SCORE") or "0.55"),
+        rag_top_k=int(os.getenv("RAG_TOP_K") or "4"),
     )

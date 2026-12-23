@@ -30,6 +30,8 @@ st.set_page_config(page_title="병원갈까", page_icon="🐶")
 
 
 URGENT_HINT = "급하면 기다리지 말고 동물병원에 전화해 주세요."
+FIELD_NAMES = {"name": "이름", "breed": "견종", "age_years": "나이", "weight_kg": "체중",
+               "sex": "성별", "conditions": "지병", "message": "증상", "location": "위치"}
 
 
 class ApiError(Exception):
@@ -53,6 +55,11 @@ def call_api(method: str, path: str, **kwargs):
         if res.status_code >= 500:
             reason = detail if isinstance(detail, str) else "AI 서버에 문제가 생겼습니다."
             raise ApiError(f"{reason}\n\n잠시 뒤 다시 시도해 주세요. {URGENT_HINT}")
+        if isinstance(detail, list):  # 입력 오류(422): 어느 칸이 잘못됐는지 알려 줍니다.
+            fields = [FIELD_NAMES.get(str(e.get("loc", [""])[-1]), "입력")
+                      for e in detail if isinstance(e, dict) and e.get("loc")]
+            if fields:
+                detail = f"{', '.join(dict.fromkeys(fields))} 값을 확인해 주세요."
         if not isinstance(detail, str):
             detail = "요청을 처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요."
         raise ApiError(detail)
@@ -174,7 +181,7 @@ def register_form(first: bool) -> None:
         st.subheader("강아지 등록")
     with st.form("dog", clear_on_submit=True):
         name = st.text_input("이름 (필수)", max_chars=50)
-        breed = st.text_input("견종")
+        breed = st.text_input("견종", max_chars=50)
         c1, c2 = st.columns(2)
         # 모르는 칸은 비워 두면 저장하지 않습니다. 임의 값이 AI 판단에 쓰이지 않게 하기 위해서입니다.
         age = c1.number_input("나이(살)", 0.0, 30.0, None, 0.5, placeholder="모름")

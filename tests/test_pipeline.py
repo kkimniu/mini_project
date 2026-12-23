@@ -194,3 +194,13 @@ def test_profile_gives_now_and_dates_in_korean_time(services, repo):
     p = get_pet_profile(repo, repo.get_dog(1), NOW)
     assert p["now"] == "2026-12-24T21:00+09:00"
     assert p["recent_records"][0]["date"] == "2026-12-24T21:00+09:00"
+
+
+def test_same_doc_shows_once_in_sources(services):
+    from api.agent import AgentResult
+
+    doc = {"doc_id": 1, "title": "노란 토", "url": None, "answer": "답"}
+    services.agent = lambda m, t: AgentResult(level="관찰", answer="답", reasons=[], used_doc_ids=[1, 1],
+                                              retrieved_docs={1: doc})
+    out = consult(ConsultIn(dog_id=1, message="노란 토를 해요"), services, NOW)
+    assert len(out.sources) == 1
