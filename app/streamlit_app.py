@@ -207,7 +207,6 @@ def register_form(first: bool) -> None:
         st.rerun()
 
 
-@st.cache_resource
 def run_consult(payload: dict) -> dict:
     """상담을 부르고 결과를 {'data': ...} 또는 {'error': 문장}으로 돌려줍니다.
 
@@ -222,6 +221,7 @@ def run_consult(payload: dict) -> dict:
         return {"error": "예상하지 못한 오류가 났습니다. 잠시 뒤 다시 시도해 주세요."}
 
 
+@st.cache_resource
 def consult_runner() -> ThreadPoolExecutor:
     """화면을 다시 그려도 사라지지 않는 상담 작업 실행기입니다."""
     return ThreadPoolExecutor(max_workers=2)
