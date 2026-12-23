@@ -37,6 +37,26 @@ section[data-testid="stSidebar"] .stButton button { justify-content: flex-start;
 section[data-testid="stSidebar"] .stButton button > div { justify-content: flex-start; text-align: left; }
 section[data-testid="stSidebar"] .stButton button p { text-align: left; }
 </style>""", unsafe_allow_html=True)
+# 나이·체중 칸은 숫자 전용이지만, 크롬에서는 한글 입력기가 글자를 조합하는 동안 한글이 칸에 보입니다.
+# (저장되지는 않지만 입력되는 것처럼 보임) 조합이 시작되면 칸을 잠깐 벗어났다 돌아와 조합을 취소합니다.
+# 휴대폰에서는 숫자 키패드가 뜨게 합니다.
+st.html("""<script>
+(() => {
+  if (window.__numberGuard) return;
+  window.__numberGuard = true;
+  const cancel = (input) => { input.blur(); setTimeout(() => input.focus(), 0); };
+  const guard = (input) => {
+    if (input.dataset.numberGuard) return;
+    input.dataset.numberGuard = "1";
+    input.setAttribute("inputmode", "decimal");
+    input.addEventListener("compositionstart", () => cancel(input));
+    input.addEventListener("keydown", (e) => { if (e.isComposing || e.keyCode === 229) { e.preventDefault(); cancel(input); } });
+  };
+  const scan = () => document.querySelectorAll('[data-testid="stNumberInput"] input').forEach(guard);
+  scan();
+  new MutationObserver(scan).observe(document.body, { childList: true, subtree: true });
+})();
+</script>""", unsafe_allow_javascript=True)
 
 
 URGENT_HINT = "급하면 기다리지 말고 동물병원에 전화해 주세요."
