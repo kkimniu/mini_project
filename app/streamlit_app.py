@@ -27,6 +27,9 @@ RULE_PREFIXES = ("응급 규칙", "반복 규칙")
 st.set_page_config(page_title="병원갈까", page_icon="🐶")
 
 
+URGENT_HINT = "급하면 기다리지 말고 동물병원에 전화해 주세요."
+
+
 class ApiError(Exception):
     pass
 
@@ -35,6 +38,8 @@ def call_api(method: str, path: str, **kwargs):
     """API를 부릅니다. 실패하면 사용자에게 보여 줄 문장으로 ApiError를 냅니다."""
     try:
         res = httpx.request(method, f"{API_URL}{path}", timeout=120, **kwargs)
+    except httpx.TimeoutException:
+        raise ApiError("AI 서버의 답변이 너무 늦습니다. 잠시 뒤 다시 시도해 주세요.")
     except httpx.HTTPError:
         raise ApiError("AI 서버에 연결하지 못했습니다. 서버가 켜져 있는지 확인해 주세요.")
     if res.status_code >= 400:
@@ -44,8 +49,7 @@ def call_api(method: str, path: str, **kwargs):
             detail = None
         if res.status_code >= 500:
             reason = detail if isinstance(detail, str) else "AI 서버에 문제가 생겼습니다."
-            raise ApiError(f"{reason}\n\n잠시 뒤 다시 시도해 주세요. "
-                           "급하면 기다리지 말고 동물병원에 전화해 주세요.")
+            raise ApiError(f"{reason}\n\n잠시 뒤 다시 시도해 주세요. {URGENT_HINT}")
         if not isinstance(detail, str):
             detail = "요청을 처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요."
         raise ApiError(detail)
@@ -211,7 +215,9 @@ def consult_page(dog: dict) -> None:
                     result = call_api("POST", "/consult", json={
                         "dog_id": dog["id"], "message": text, "location": location or None})
             except ApiError as e:
-                st.error(f"상담하지 못했습니다.\n\n{e}", icon="😢")
+                # 어떤 이유로 실패하든 안전 안내를 붙입니다. (5xx 문구에 이미 있으면 다시 붙이지 않습니다)
+                msg = str(e) if URGENT_HINT in str(e) else f"{e}\n\n{URGENT_HINT}"
+                st.error(f"상담하지 못했습니다.\n\n{msg}", icon="😢")
                 return
             show_result(result)
         history.append({"role": "assistant", "data": result})
