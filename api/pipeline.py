@@ -21,11 +21,39 @@ from .rag import Embedder, search_vet_docs
 PROFILE_DAYS = 7
 NEAR_RADIUS_KM = 5.0
 FAR_RADIUS_KM = 30.0  # 5km 안에 병원이 없을 때(시골 등) 넓혀 찾는 거리
+HOSPITALS_SHOWN = 5
+HOSPITALS_FETCHED = 20  # 아래로 내릴 병원이 있어도 5곳을 채우도록 넉넉히 가져옵니다.
+# 병원 이름만 보고 판단합니다. 실제로 일반 진료도 하는 곳이 아래로 갈 수 있습니다. 목록에서 빼지는 않습니다.
+DOG_WORDS = ("강아지", "도그", "독", "퍼피", "개")
+GENERAL_WORDS = ("내과", "외과", "수술", "종합", "메디컬", "의료센터", "24시", "양한방", "양·한방")  # 양한방: 일반 진료 + 한방
+SPECIALTY_WORDS = ("치과", "안과", "피부", "스킨", "한방", "재활", "행동클리닉", "행동의학")
 NO_LOCATION_NOTICE = "위치를 입력하면 근처 동물병원을 찾아 드립니다."
 NO_KAKAO_NOTICE = "위치 검색 설정(카카오 키)이 없어 병원 안내를 할 수 없습니다. 가까운 동물병원에 직접 문의해 주세요."
 KAKAO_FAIL_NOTICE = "병원 안내를 가져오지 못했습니다. 가까운 동물병원에 직접 문의해 주세요."
 HOSPITAL_NOTICE = "영업시간 정보가 없습니다. 방문 전에 꼭 전화로 확인해 주세요."
 NOT_SAVED_REASON = "강아지 증상과 관계없는 질문이라 증상 기록에 남기지 않았습니다."
+
+
+def cat_only(name: str) -> bool:
+    """고양이 전용 병원으로 보이면 True. '도그앤캣'처럼 강아지도 보는 곳은 False."""
+    return ("고양이" in name or "캣" in name) and not any(w in name for w in DOG_WORDS)
+
+
+def specialty_only(name: str) -> bool:
+    """치과·안과 같은 전문 진료과 병원으로 보이면 True. 내과·외과·24시를 함께 내건 곳은 False."""
+    return any(w in name for w in SPECIALTY_WORDS) and not any(w in name for w in GENERAL_WORDS)
+
+
+def order_hospitals(hospitals: list, level: str) -> list:
+    """응급도에 맞게 병원 순서를 바꿉니다. 같은 무리 안에서는 거리순을 유지합니다.
+
+    고양이 전용 병원은 늘 아래로. 응급이면 출장·전문 진료과 병원도 아래로, '24시' 병원은 위로.
+    """
+    if level == "응급":
+        key = lambda h: ("출장" in h.name, cat_only(h.name), specialty_only(h.name), "24시" not in h.name)
+    else:
+        key = lambda h: cat_only(h.name)
+    return sorted(hospitals, key=key)[:HOSPITALS_SHOWN]
 
 
 class DogNotFound(LookupError):
@@ -133,13 +161,13 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
             else:
                 if place:
                     location_label = place.get("label")
-                    hospitals = search_hospitals(s.repo, place["lat"], place["lon"], NEAR_RADIUS_KM)
+                    hospitals = search_hospitals(s.repo, place["lat"], place["lon"], NEAR_RADIUS_KM,
+                                                 HOSPITALS_FETCHED)
                     far = not hospitals
                     if far:  # 5km 안에 없으면 30km까지 넓혀 찾습니다.
-                        hospitals = search_hospitals(s.repo, place["lat"], place["lon"], FAR_RADIUS_KM)
-                    if level == "응급":
-                        # 응급이면 '24시' 병원은 위로, '출장'(찾아가는 진료) 병원은 아래로. 나머지는 거리순 유지
-                        hospitals.sort(key=lambda h: ("출장" in h.name, "24시" not in h.name))
+                        hospitals = search_hospitals(s.repo, place["lat"], place["lon"], FAR_RADIUS_KM,
+                                                     HOSPITALS_FETCHED)
+                    hospitals = order_hospitals(hospitals, level)
                     if not hospitals:
                         notice = f"반경 {FAR_RADIUS_KM:g}km 안에서 동물병원을 찾지 못했습니다. 가까운 동물병원에 전화로 문의해 주세요."
                     elif far:
