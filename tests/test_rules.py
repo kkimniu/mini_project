@@ -233,10 +233,10 @@ def test_repeat_rule_sentence_particle():
     assert rules.apply_repeat_rule("주의", ["구토"], recent, NOW)[1].endswith("주의에서 응급으로 올렸습니다.")
 
 
-def test_other_animal_goes_to_ai():
-    assert rules.check_emergency("고양이가 초콜릿을 먹었어요", "콩이") is None
-    assert rules.check_emergency("햄스터가 포도를 먹었어요", "콩이") is None
-    # 강아지나 강아지 이름이 함께 나오면 그대로 응급
+def test_other_animal_words_never_skip_rule():
+    """강아지 전용 앱이라 다른 동물 이름이 나와도 응급 규칙을 건너뛰지 않습니다."""
+    assert rules.check_emergency("고양이가 초콜릿을 먹었어요", "콩이").name == "초콜릿 섭취"
+    assert rules.check_emergency("햄스터가 포도를 먹었어요", "콩이").name == "포도·건포도 섭취"
     assert rules.check_emergency("고양이랑 강아지가 같이 초콜릿을 먹었어요", "콩이").name == "초콜릿 섭취"
     assert rules.check_emergency("콩이가 고양이 간식이랑 초콜릿을 먹었어요", "콩이").name == "초콜릿 섭취"
     assert rules.check_emergency("초콜릿을 먹었어요", "콩이").name == "초콜릿 섭취"
@@ -255,7 +255,7 @@ def test_name_inside_other_word_is_kept(text, name, rule):
 
 @pytest.mark.parametrize("text, name", [
     ("포도가 토했어요", "포도"), ("우리 포도 설사해요", "포도"), ("포도는 기침해요", "포도"),
-    ("포도한테 산책시켰어요", "포도"), ("고양이가 초콜릿 먹었어요", "양이"),
+    ("포도한테 산책시켰어요", "포도"),
 ])
 def test_dog_name_is_not_food(text, name):
     assert rules.check_emergency(text, name) is None
@@ -330,12 +330,15 @@ def test_round4_emergencies_are_caught(text, name, rule):
     assert r is not None and r.name == rule
 
 
-@pytest.mark.parametrize("text", [
-    "고양이 경련해요", "햄스터 경련해요", "토끼 쓰러졌어요", "고양이 포도 먹었어요",
-    "고양이가 경련해요 사료를 바꿨거든요", "고양이가 간식 먹고 경련해요",
+# 버그 담당자 5차 점검: 다른 동물 이름이 앞에 와도 응급을 놓치지 않음
+@pytest.mark.parametrize("text, rule", [
+    ("고양이 구토물 먹고 경련해요", "경련·발작"), ("고양이 기침약 먹고 경련해요", "경련·발작"),
+    ("고양이 진통제를 먹었어요", "사람 약 섭취"), ("햄스터 쥐약을 먹었어요", "쥐약·살충제·부동액 섭취"),
+    ("고양이가 할퀸 곳에서 피가 안 멈춰요", "출혈이 멈추지 않음"),
+    ("고양이가 때려서 피가 안 멈춰요", "출혈이 멈추지 않음"), ("고양이 경련해요", "경련·발작"),
 ])
-def test_other_animal_without_particle_goes_to_ai(text):
-    assert rules.check_emergency(text, "콩이") is None
+def test_other_animal_name_never_hides_emergency(text, rule):
+    assert rules.check_emergency(text, "콩이").name == rule
 
 
 @pytest.mark.parametrize("text, expected", [

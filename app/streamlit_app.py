@@ -30,6 +30,9 @@ st.set_page_config(page_title="병원갈까", page_icon="🐶")
 
 
 URGENT_HINT = "급하면 기다리지 말고 동물병원에 전화해 주세요."
+# api/models.py의 DISCLAIMER와 같은 문장입니다. 기록 화면에는 서버가 이 문장을 보내지 않아 여기 둡니다.
+DISCLAIMER = ("이 답변은 진단이 아닌 참고 정보입니다. "
+              "증상이 계속되거나 걱정되면 동물병원에 문의해 주세요.")
 FIELD_NAMES = {"name": "이름", "breed": "견종", "age_years": "나이", "weight_kg": "체중",
                "sex": "성별", "conditions": "지병", "message": "증상", "location": "위치"}
 
@@ -205,6 +208,20 @@ def register_form(first: bool) -> None:
 
 
 @st.cache_resource
+def run_consult(payload: dict) -> dict:
+    """상담을 부르고 결과를 {'data': ...} 또는 {'error': 문장}으로 돌려줍니다.
+
+    Streamlit은 화면을 다시 그릴 때마다 이 파일을 처음부터 다시 실행해 ApiError 클래스가 새로 생깁니다.
+    그래서 오류를 예외로 넘기지 않고, 이 작업 안에서 문장으로 바꿔 둡니다.
+    """
+    try:
+        return {"data": call_api("POST", "/consult", json=payload)}
+    except ApiError as e:
+        return {"error": str(e)}
+    except Exception:
+        return {"error": "예상하지 못한 오류가 났습니다. 잠시 뒤 다시 시도해 주세요."}
+
+
 def consult_runner() -> ThreadPoolExecutor:
     """화면을 다시 그려도 사라지지 않는 상담 작업 실행기입니다."""
     return ThreadPoolExecutor(max_workers=2)
@@ -237,8 +254,7 @@ def consult_page(dog: dict) -> None:
     if text and text.strip() and job is None:
         history.append({"role": "user", "data": text})
         st.session_state["job"] = {"dog_id": dog["id"], "future": consult_runner().submit(
-            call_api, "POST", "/consult",
-            json={"dog_id": dog["id"], "message": text, "location": location or None})}
+            run_consult, {"dog_id": dog["id"], "message": text, "location": location or None})}
         st.rerun()
     if job is None:
         return
@@ -254,12 +270,15 @@ def consult_page(dog: dict) -> None:
     # 어떤 오류가 나도 job을 지워, 입력창이 잠긴 채로 남지 않게 합니다.
     del st.session_state["job"]
     try:
-        target.append({"role": "assistant", "data": job["future"].result()})
-    except Exception as e:
+        result = job["future"].result()
+    except Exception:
+        result = {"error": "예상하지 못한 오류가 났습니다. 잠시 뒤 다시 시도해 주세요."}
+    if "data" in result:
+        target.append({"role": "assistant", "data": result["data"]})
+    else:
         # 어떤 이유로 실패하든 안전 안내를 붙입니다. (5xx 문구에 이미 있으면 다시 붙이지 않습니다)
-        if not isinstance(e, ApiError):
-            e = ApiError("예상하지 못한 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.")
-        msg = str(e) if URGENT_HINT in str(e) else f"{e}\n\n{URGENT_HINT}"
+        msg = result["error"]
+        msg = msg if URGENT_HINT in msg else f"{msg}\n\n{URGENT_HINT}"
         target.append({"role": "assistant", "error": f"상담하지 못했습니다.\n\n{msg}"})
     st.rerun()
 
@@ -267,6 +286,7 @@ def consult_page(dog: dict) -> None:
 def records_page(dog: dict) -> None:
     st.subheader(f"{plain(dog['name'])}의 증상 기록")
     st.caption("병원에 가면 이 화면을 수의사에게 보여 주세요. 시간은 한국 시간입니다.")
+    st.caption(DISCLAIMER)
     records = api("GET", f"/dogs/{dog['id']}/records", params={"limit": 1000})
     if not records:
         st.info("아직 기록이 없습니다. '증상 상담'에서 상담하면 자동으로 쌓입니다.")
