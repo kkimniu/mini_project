@@ -179,3 +179,36 @@ def test_load_hospitals_twice_does_not_duplicate(repo, tmp_path):
         assert out.returncode == 0, out.stderr
         assert "넣음 1곳, 건너뜀 2곳" in out.stdout
     assert [h.name for h in repo.nearby_hospitals(37.4979, 127.0276, 3, 10)] == ["가나동물병원"]
+
+
+def test_concurrent_requests_right_after_reconnect(repo):
+    """DB가 다시 켜진 순간 요청이 겹쳐도, 모두 성공하고 기록이 실제로 저장됩니다."""
+    import threading
+
+    import psycopg
+
+    dog = repo.create_dog(DogIn(name="콩이"))
+    repo.add_doc("t", "q", "a", "s", None, unit_vec(0))
+    errors = []
+
+    def hit(i, n):
+        try:
+            if i == 0:
+                repo.save_record(make_record(dog.id, NOW, message=f"r{n}"))
+            elif i == 1:
+                repo.get_dog(dog.id)
+            else:
+                repo.search_docs(unit_vec(0), 1)
+        except Exception as e:
+            errors.append(type(e).__name__)
+
+    with psycopg.connect(URL, autocommit=True) as admin:
+        for n in range(10):
+            admin.execute("SELECT pg_terminate_backend(%s)", (repo.conn.info.backend_pid,))
+            ts = [threading.Thread(target=hit, args=(i, n)) for i in range(3)]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+            assert repo.conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+        saved = admin.execute("SELECT count(*) FROM consultations").fetchone()[0]
+    assert errors == [] and saved == 10
+    assert repo.search_docs(unit_vec(0), 1)

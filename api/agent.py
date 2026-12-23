@@ -138,6 +138,28 @@ class AgentResult:
     question_only: bool = False  # True면 아직 일어나지 않은 일을 묻기만 한 질문
 
 
+def _parse_result(data: dict, retrieved: dict[int, dict]) -> AgentResult:
+    """AI가 돌려준 JSON의 값을 확인합니다. 형식이 틀리면 ValueError를 냅니다."""
+    level, answer, reasons = data["level"], data["answer"], data["reasons"]
+    ids = data["used_doc_ids"]
+    related, question_only = data.get("related", True), data.get("question_only", False)
+    if level not in ("응급", "주의", "관찰"):
+        raise ValueError("응급도가 올바르지 않습니다.")
+    if not isinstance(answer, str) or not answer.strip():
+        raise ValueError("답변이 비어 있습니다.")
+    if not isinstance(reasons, list) or not all(isinstance(r, str) for r in reasons):
+        raise ValueError("판정 이유가 글 목록이 아닙니다.")
+    if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+        raise ValueError("자료 번호가 숫자 목록이 아닙니다.")
+    if not isinstance(related, bool) or not isinstance(question_only, bool):
+        raise ValueError("related·question_only가 참/거짓이 아닙니다.")
+    return AgentResult(
+        level=level, answer=answer, reasons=reasons,
+        used_doc_ids=list(dict.fromkeys(ids)),  # 같은 자료를 여러 번 골라도 한 번만
+        retrieved_docs=retrieved, related=related, question_only=question_only,
+    )
+
+
 ToolFn = Callable[[dict], dict]
 
 # 화면은 120초를 기다립니다. 상담 전체를 그보다 짧게 끊어야 '화면은 실패, 기록은 저장'이 생기지 않습니다.
@@ -224,14 +246,8 @@ def run_agent(client, model: str, message: str, tools: dict[str, ToolFn]) -> Age
         if text is None:
             raise AgentError("AI 답변이 비어 있습니다.")
         try:
-            data = json.loads(text)
-            return AgentResult(
-                level=data["level"], answer=data["answer"], reasons=data["reasons"],
-                used_doc_ids=data["used_doc_ids"], retrieved_docs=retrieved,
-                related=data.get("related", True),
-                question_only=data.get("question_only", False),
-            )
-        except (json.JSONDecodeError, KeyError, TypeError) as e:
+            return _parse_result(json.loads(text), retrieved)
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError, AttributeError) as e:
             raise AgentError("AI 답변의 형식이 올바르지 않습니다. 다시 시도해 주세요.") from e
 
     raise AgentError("도구 호출이 너무 많아 상담을 멈췄습니다.")

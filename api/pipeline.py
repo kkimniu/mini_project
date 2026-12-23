@@ -133,7 +133,7 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
         question_only = result.question_only
         # 출처는 AI가 쓴 글이 아니라, 실제로 검색된 자료에서 코드가 붙입니다.
         # AI가 근거로 고른 자료만 보여 줍니다. 고른 것이 없으면 표시하지 않습니다.
-        cited = [i for i in result.used_doc_ids if i in result.retrieved_docs]
+        cited = [i for i in dict.fromkeys(result.used_doc_ids) if i in result.retrieved_docs]
         for doc_id in cited:
             d = result.retrieved_docs[doc_id]
             sources.append(Source(title=d["title"], url=d.get("url"),

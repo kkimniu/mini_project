@@ -204,3 +204,28 @@ def test_failed_consult_saves_no_record(services):
     with pytest.raises(AgentError):
         consult(ConsultIn(dog_id=1, message="귀를 긁어요"), services)
     assert services.repo.list_records(1) == []
+
+
+@pytest.mark.parametrize("body", [
+    [1, 2], {"documents": "abc"}, {"documents": [None]},
+    {"documents": [{"x": "inf", "y": "37.5"}]}, {"documents": [{"x": "127", "y": "nan"}]},
+])
+def test_odd_kakao_reply_is_kakao_error(body):
+    with pytest.raises(KakaoError):
+        geocoder(lambda r: httpx.Response(200, json=body)).find_location("강남역")
+
+
+def test_odd_kakao_reply_keeps_emergency_answer(services):
+    services.find_location = geocoder(lambda r: httpx.Response(200, json=[1, 2])).find_location
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="강남역"), services)
+    assert out.level == "응급" and out.hospitals == [] and "카카오" in out.notice
+
+
+def test_blank_settings_use_defaults(monkeypatch):
+    from api.config import get_settings
+
+    for k in ("CLAUDE_MODEL", "EMBEDDING_MODEL", "RAG_MIN_SCORE", "RAG_TOP_K"):
+        monkeypatch.setenv(k, "")
+    st = get_settings()
+    assert st.claude_model == "claude-haiku-5-5" and st.embedding_model == "BAAI/bge-m3"
+    assert st.rag_min_score == 0.55 and st.rag_top_k == 4
