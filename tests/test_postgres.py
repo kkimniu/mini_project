@@ -133,3 +133,49 @@ def test_reconnects_after_connection_is_killed(repo):
         admin.execute("SELECT pg_terminate_backend(%s)", (pid,))
     assert [d.name for d in repo.list_dogs()] == ["콩이"]
     assert repo.conn.info.backend_pid != pid
+
+
+def test_seed_reset_keeps_users_dog_with_same_name(repo):
+    from api.scripts import seed_demo
+
+    mine = repo.create_dog(DogIn(name="초코", breed="진돗개"))
+    repo.save_record(make_record(mine.id, NOW))
+    assert not seed_demo.demo_exists(repo.conn)
+    seed_demo.seed(repo, NOW)
+    assert seed_demo.demo_exists(repo.conn)
+    seed_demo.reset_demo(repo.conn)
+    assert [(d.name, d.breed) for d in repo.list_dogs()] == [("초코", "진돗개")]
+    assert len(repo.list_records(mine.id)) == 1
+
+
+def test_text_with_nul_is_saved(repo):
+    from api.models import ConsultIn as CI
+
+    repo.create_dog(DogIn(name="보\u0000리"))
+    s = Services(repo=repo, embedder=FakeEmbedder(), agent=FakeAgent(),
+                 find_location=None, rag_min_score=0.5)
+    out = consult(CI(dog_id=1, message="포도를 먹었어요\u0000"), s, NOW)
+    assert out.level == "응급" and len(repo.list_records(1)) == 1
+
+
+def test_load_hospitals_twice_does_not_duplicate(repo, tmp_path):
+    import subprocess
+    import sys
+
+    csv_path = tmp_path / "h.csv"
+    csv_path.write_text(
+        "사업장명,도로명주소,지번주소,전화번호,영업상태명,좌표정보(X),좌표정보(Y)\n"
+        "가나동물병원,서울 강남구 1,,02-1,영업/정상,127.0276,37.4979\n"
+        ",서울 강남구 2,,02-2,영업/정상,127.0277,37.4980\n"
+        "다라동물병원,서울 강남구 3,,02-3,폐업,127.0278,37.4981\n",
+        encoding="utf-8",
+    )
+    env = {**os.environ, "DATABASE_URL": URL}
+    root = os.path.dirname(os.path.dirname(__file__))
+    for _ in range(2):
+        out = subprocess.run([sys.executable, "-m", "api.scripts.load_hospitals", str(csv_path),
+                              "--encoding", "utf-8", "--crs", "EPSG:4326"],
+                             env=env, cwd=root, capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        assert "넣음 1곳, 건너뜀 2곳" in out.stdout
+    assert [h.name for h in repo.nearby_hospitals(37.4979, 127.0276, 3, 10)] == ["가나동물병원"]

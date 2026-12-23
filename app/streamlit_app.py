@@ -46,16 +46,20 @@ def call_api(method: str, path: str, **kwargs):
         raise ApiError("AI 서버에 연결하지 못했습니다. 서버가 켜져 있는지 확인해 주세요.")
     if res.status_code >= 400:
         try:
-            detail = res.json().get("detail")
+            body = res.json()
         except ValueError:
-            detail = None
+            body = None
+        detail = body.get("detail") if isinstance(body, dict) else None
         if res.status_code >= 500:
             reason = detail if isinstance(detail, str) else "AI 서버에 문제가 생겼습니다."
             raise ApiError(f"{reason}\n\n잠시 뒤 다시 시도해 주세요. {URGENT_HINT}")
         if not isinstance(detail, str):
             detail = "요청을 처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요."
         raise ApiError(detail)
-    return res.json()
+    try:
+        return res.json()
+    except ValueError:
+        raise ApiError("AI 서버의 답을 읽지 못했습니다. 잠시 뒤 다시 시도해 주세요.")
 
 
 def api(method: str, path: str, **kwargs):
@@ -235,13 +239,16 @@ def consult_page(dog: dict) -> None:
         time.sleep(0.5)
         st.rerun()
     target = histories.setdefault(job["dog_id"], [])
+    # 어떤 오류가 나도 job을 지워, 입력창이 잠긴 채로 남지 않게 합니다.
+    del st.session_state["job"]
     try:
         target.append({"role": "assistant", "data": job["future"].result()})
-    except ApiError as e:
+    except Exception as e:
         # 어떤 이유로 실패하든 안전 안내를 붙입니다. (5xx 문구에 이미 있으면 다시 붙이지 않습니다)
+        if not isinstance(e, ApiError):
+            e = ApiError("예상하지 못한 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.")
         msg = str(e) if URGENT_HINT in str(e) else f"{e}\n\n{URGENT_HINT}"
         target.append({"role": "assistant", "error": f"상담하지 못했습니다.\n\n{msg}"})
-    del st.session_state["job"]
     st.rerun()
 
 

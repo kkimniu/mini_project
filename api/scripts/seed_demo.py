@@ -10,7 +10,8 @@
   (오늘 세 번째 구토를 입력하면 반복 규칙으로 응급도가 한 단계 올라갑니다)
 
 병원은 넣지 않습니다. 실제 병원은 load_hospitals로 공공데이터를 넣습니다.
---reset은 이름이 '콩이'·'초코'인 강아지(기록 포함)만 지웁니다.
+--reset은 이 스크립트가 넣은 데모 강아지(기록 포함)만 지웁니다.
+같은 이름이라도 사용자가 직접 등록한 강아지는 지우지 않습니다.
 """
 
 import argparse
@@ -20,14 +21,12 @@ from datetime import datetime, timedelta, timezone
 from ..db import Repository
 from ..models import DogIn, Record
 
-DEMO_DOG_NAMES = ("콩이", "초코")
-
 
 def seed(repo: Repository, now: datetime | None = None) -> dict[str, int]:
     """데모 데이터를 넣고 넣은 개수를 돌려줍니다."""
     now = now or datetime.now(timezone.utc)
-    kongi = repo.create_dog(DogIn(name="콩이", breed="말티즈", age_years=3, weight_kg=3.2))
-    repo.create_dog(DogIn(name="초코", breed="푸들", weight_kg=4.5))
+    kongi = repo.create_dog(DogIn(name="콩이", breed="말티즈", age_years=3, weight_kg=3.2), is_demo=True)
+    repo.create_dog(DogIn(name="초코", breed="푸들", weight_kg=4.5), is_demo=True)
 
     vomit_logs = (
         (timedelta(days=2), "밥 먹고 나서 한 번 토했어요."),
@@ -48,14 +47,12 @@ def seed(repo: Repository, now: datetime | None = None) -> dict[str, int]:
 
 
 def reset_demo(conn) -> None:
-    """데모 데이터만 지웁니다. 상담 기록은 강아지를 지울 때 함께 지워집니다."""
-    conn.execute("DELETE FROM dogs WHERE name = ANY(%s)", (list(DEMO_DOG_NAMES),))
+    """데모 강아지만 지웁니다. 상담 기록은 강아지를 지울 때 함께 지워집니다."""
+    conn.execute("DELETE FROM dogs WHERE is_demo")
 
 
 def demo_exists(conn) -> bool:
-    row = conn.execute(
-        "SELECT count(*) AS n FROM dogs WHERE name = ANY(%s)", (list(DEMO_DOG_NAMES),)
-    ).fetchone()
+    row = conn.execute("SELECT count(*) AS n FROM dogs WHERE is_demo").fetchone()
     return row["n"] > 0
 
 
