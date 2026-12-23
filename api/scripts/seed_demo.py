@@ -30,8 +30,8 @@ def seed(repo: Repository, now: datetime | None = None) -> dict[str, int]:
     repo.create_dog(DogIn(name="초코", breed="푸들", weight_kg=4.5))
 
     vomit_logs = (
-        (timedelta(days=2), "어제부터 밥 먹고 나서 한 번 토했어요."),
-        (timedelta(days=1), "오늘 아침에도 노란 토를 했어요."),
+        (timedelta(days=2), "밥 먹고 나서 한 번 토했어요."),
+        (timedelta(days=1), "아침에 또 노란 토를 했어요."),
     )
     for ago, message in vomit_logs:
         repo.save_record(Record(
