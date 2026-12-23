@@ -7,6 +7,7 @@
 5. 판정 이유와 출처를 붙여 기록 저장 (save_consultation)
 """
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable
@@ -83,8 +84,21 @@ class DogNotFound(LookupError):
     pass
 
 
-class ConversationNotFound(LookupError):
-    pass
+ROOM_NOT_FOUND_NOTICE = "이전 대화를 찾지 못해 새 대화로 시작했습니다."
+# 앞 질문을 가리키는 말. 예: '방금 그거 반 개 먹었어요', '아까 말한 거 먹었어요', '네 몇 알 먹었어요'
+_REFER_RE = re.compile(r"(?:아까|위에서|방금)?\s*(?:말한|말씀드린|물어본|얘기한)\s*(?:거|것)"
+                       r"|그거|그걸|그것을|그것|그게|그건|^\s*(?:네|넵|예|응)(?![가-힣])[,.!\s]*")
+# 실제로 일어난 일을 말하는 표현. '네 감사합니다', '그거 어떻게 알아봐요?'는 다시 확인하지 않습니다.
+_HAPPENED_RE = re.compile(r"먹었|먹였|먹어\s*버|삼켰|삼킨|삼킴|핥았|마셨|씹었|깨물었|줬|주었|했어|했는데|해요|하네|하고\s*있")
+# 앞 턴의 증상이 다시 나타났다는 말. 예: '오늘 또 그래요', '같은 증상이에요'
+_AGAIN_RE = re.compile(r"(?:또|계속|지금도|아직도|오늘도|다시)\s*그래|같은\s*증상|똑같(?:이|은\s*증상)"
+                       r"|또\s*(?:해요|했어|하네)")
+
+
+def _one_line(text: str, limit: int) -> str:
+    """AI에게 보내는 앞 내용을 한 줄로 정리합니다. 대화 구조 표시와 헷갈리지 않게 대괄호는 바꿉니다."""
+    text = " ".join(text.split()).replace("[", "(").replace("]", ")")
+    return text if len(text) <= limit else text[:limit] + "…"
 
 
 def with_history(message: str, history: list) -> str:
@@ -93,11 +107,30 @@ def with_history(message: str, history: list) -> str:
         return message
     lines = ["[같은 대화의 앞 내용] (오래된 순)"]
     for t in history:
-        answer = " ".join(t.answer.split())
-        if len(answer) > HISTORY_ANSWER_CHARS:
-            answer = answer[:HISTORY_ANSWER_CHARS] + "…"
-        lines += [f"보호자: {t.message}", f"도우미({t.level}): {answer}"]
-    return "\n".join(lines) + f"\n\n[이번 메시지]\n{message}"
+        lines += [f"보호자: {_one_line(t.message, HISTORY_ANSWER_CHARS)}",
+                  f"도우미({t.level}): {_one_line(t.answer, HISTORY_ANSWER_CHARS)}"]
+    current = message.replace("[", "(").replace("]", ")")
+    return "\n".join(lines) + f"\n\n[이번 메시지]\n{current}"
+
+
+def follow_up_emergency(message: str, history: list, dog_name: str) -> rules.EmergencyRule | None:
+    """이번 메시지가 앞 질문을 가리키거나 앞 증상이 또 나타났다는 말이면, 앞 내용과 함께 응급 규칙을 다시 봅니다.
+
+    '초콜릿 먹어도 되나요?' 뒤의 '방금 그거 반 개 먹었어요'는 '초콜릿 방금 반 개 먹었어요'로 확인합니다.
+    '경련해요' 뒤의 '또 그래요'는 앞 턴과 같은 응급 규칙을 적용합니다.
+    """
+    if not history:
+        return None
+    last = history[-1]
+    if _AGAIN_RE.search(message) and (rule := rules.rule_by_name(last.rule)):
+        return rule
+    if not _REFER_RE.search(message) or not _HAPPENED_RE.search(message):
+        return None
+    rest = _REFER_RE.sub(" ", message)
+    for word in rules.emergency_words(last.message, dog_name):
+        if rule := rules.check_emergency(f"{word} {rest}", dog_name):
+            return rule
+    return None
 
 
 @dataclass
@@ -146,14 +179,18 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
     dog = s.repo.get_dog(req.dog_id)
     if dog is None:
         raise DogNotFound(req.dog_id)
-    conv = None
+    conv, room_notice = None, None
     if req.conversation_id is not None:
         conv = s.repo.get_conversation(req.conversation_id)
         if conv is None or conv.dog_id != dog.id:
-            raise ConversationNotFound(req.conversation_id)
+            # 없는 방(또는 다른 강아지의 방)이어도 상담은 멈추지 않습니다. 특히 응급 안내가 404로 막히면 안 됩니다.
+            conv, room_notice = None, ROOM_NOT_FOUND_NOTICE
+    history = s.repo.list_turns(conv.id)[-HISTORY_TURNS:] if conv else []
 
     symptoms = rules.extract_symptoms(req.message)
-    rule = rules.check_emergency(req.message, dog.name)
+    if not symptoms and history and _AGAIN_RE.search(req.message):
+        symptoms = list(history[-1].symptoms)  # '오늘 또 그래요': 앞 턴의 증상이 또 나타남 (반복 규칙에 셈)
+    rule = rules.check_emergency(req.message, dog.name) or follow_up_emergency(req.message, history, dog.name)
     sources: list[Source] = []
     related = True
     question_only = False
@@ -171,8 +208,7 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
             "search_vet_docs": lambda tool_input: search_vet_docs(
                 tool_input["query"], s.repo, s.embedder, s.rag_top_k, s.rag_min_score),
         }
-        # 응급 규칙과 증상 추출은 이번 메시지만 보고, AI에게는 같은 대화방의 앞 내용도 함께 보냅니다.
-        history = s.repo.list_turns(conv.id)[-HISTORY_TURNS:] if conv else []
+        # AI에게는 같은 대화방의 앞 내용도 함께 보냅니다.
         result = s.agent(with_history(req.message, history), tools)
         level, answer, reasons = result.level, result.answer, list(result.reasons)
         related = result.related
@@ -247,6 +283,8 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
         level=level, answer=answer, reasons=reasons, sources=sources,
         hospitals=hospitals, rule=rule.name if rule else None,
     )
+    if room_notice:
+        notice = f"{room_notice} {notice}" if notice else room_notice
     # 대화방은 상담이 끝난 뒤에 만듭니다. 상담이 실패하면 빈 대화방이 생기지 않습니다.
     if conv is None:
         conv = s.repo.create_conversation(dog.id, conversation_title(req.message), now)

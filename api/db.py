@@ -182,20 +182,24 @@ class PostgresRepository:
             return self.conn.execute(query, params)
 
     def init_schema(self) -> None:
-        self._execute(SCHEMA_PATH.read_text(encoding="utf-8"))
-        self._move_old_records_to_conversations()
+        """표를 만들고 옛 기록을 대화방으로 옮깁니다.
+
+        서버와 스크립트가 동시에 켜져도 한 곳씩 차례로 하게 잠급니다. (동시에 하면 교착이나 대화방 중복이 생김)
+        """
+        self._execute("SELECT 1")  # 끊긴 연결이면 여기서 다시 연결합니다.
+        with self.conn.transaction():
+            self.conn.execute("SELECT pg_advisory_xact_lock(hashtext('hospital_galkka_init_schema'))")
+            self.conn.execute(SCHEMA_PATH.read_text(encoding="utf-8"))
+            self._move_old_records_to_conversations()
 
     def _move_old_records_to_conversations(self) -> None:
         """대화방이 생기기 전의 증상 기록을 기록 1건 = 대화방 1개로 옮깁니다. (이미 옮긴 기록은 건너뜀)"""
-        rows = self._execute("SELECT * FROM consultations WHERE conversation_id IS NULL ORDER BY id").fetchall()
-        if not rows:
-            return
-        with self.conn.transaction():
-            for row in rows:
-                record = self._record(row)
-                conv = self.create_conversation(record.dog_id, conversation_title(record.message), record.created_at)
-                self.conn.execute("UPDATE consultations SET conversation_id = %s WHERE id = %s", (conv.id, record.id))
-                self.add_turn(conv.id, ConsultOut(**record.model_dump() | {"conversation_id": conv.id}))
+        rows = self.conn.execute("SELECT * FROM consultations WHERE conversation_id IS NULL ORDER BY id").fetchall()
+        for row in rows:
+            record = self._record(row)
+            conv = self.create_conversation(record.dog_id, conversation_title(record.message), record.created_at)
+            self.conn.execute("UPDATE consultations SET conversation_id = %s WHERE id = %s", (conv.id, record.id))
+            self.add_turn(conv.id, ConsultOut(**record.model_dump() | {"conversation_id": conv.id}))
 
     # 강아지 프로필
     def create_dog(self, dog: DogIn, is_demo: bool = False) -> Dog:

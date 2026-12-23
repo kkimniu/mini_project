@@ -44,7 +44,9 @@ FIELD_NAMES = {"name": "이름", "breed": "견종", "age_years": "나이", "weig
 
 
 class ApiError(Exception):
-    pass
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def call_api(method: str, path: str, **kwargs):
@@ -71,7 +73,7 @@ def call_api(method: str, path: str, **kwargs):
                 detail = f"{', '.join(dict.fromkeys(fields))} 값을 확인해 주세요."
         if not isinstance(detail, str):
             detail = "요청을 처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요."
-        raise ApiError(detail)
+        raise ApiError(detail, res.status_code)
     try:
         return res.json()
     except ValueError:
@@ -234,9 +236,17 @@ def consult_runner() -> ThreadPoolExecutor:
 
 
 def open_conversation(dog_id: int, conversation_id: int | None) -> None:
-    """대화방을 엽니다. None이면 새 대화입니다. (버튼 콜백에서도 씁니다)"""
+    """대화방을 엽니다. None이면 새 대화입니다. (버튼 콜백에서도 씁니다)
+
+    기록 화면에서 다른 강아지의 대화를 열면 그 강아지로 바꿉니다.
+    '새 대화'는 빈 방으로 엽니다. 실패한 질문이 남아 있어도 지웁니다. (그 방에서 상담 중이면 그대로 둠)
+    """
     st.session_state.setdefault("conv_of", {})[dog_id] = conversation_id
+    st.session_state["dog_id"] = dog_id
     st.session_state["page"] = "증상 상담"
+    job = st.session_state.get("job")
+    if conversation_id is None and not (job and job["room"] == ("new", dog_id)):
+        st.session_state.setdefault("histories", {}).pop(("new", dog_id), None)
 
 
 def room_key(dog_id: int, conversation_id: int | None) -> tuple:
@@ -249,7 +259,14 @@ def load_room(key: tuple) -> list[dict]:
     if key not in histories:
         history = []
         if key[0] == "conv":
-            for t in api("GET", f"/conversations/{key[1]}/turns"):
+            try:
+                turns = call_api("GET", f"/conversations/{key[1]}/turns")
+            except ApiError as e:
+                if e.status != 404:
+                    st.error(str(e))
+                    st.stop()
+                return None  # 서버에 없는 방
+            for t in turns:
                 history += [{"role": "user", "data": t["message"]}, {"role": "assistant", "data": t}]
         histories[key] = history
     return histories[key]
@@ -268,7 +285,7 @@ def conversation_list(dog: dict) -> None:
         st.sidebar.caption(f"지난 대화 {len(convs)}개")
     for c in convs:
         day = to_kst(c["updated_at"]).strftime("%m/%d")
-        st.sidebar.button(f"{day} · {c['title']}", key=f"conv-{c['id']}", on_click=open_conversation,
+        st.sidebar.button(f"{day} · {plain(c['title'])}", key=f"conv-{c['id']}", on_click=open_conversation,
                           args=(dog["id"], c["id"]), use_container_width=True,
                           type="primary" if c["id"] == current else "tertiary")
 
@@ -284,6 +301,12 @@ def consult_page(dog: dict) -> None:
     conversation_id = st.session_state["conv_of"].get(dog["id"])
     key = room_key(dog["id"], conversation_id)
     history = load_room(key)
+    if history is None:
+        # 열려 있던 방이 서버에 없습니다. (DB를 되돌렸거나 지운 경우) 새 대화로 돌아가고 목록을 새로 불러옵니다.
+        st.session_state["conv_of"][dog["id"]] = None
+        st.session_state.get("conv_lists", {}).pop(dog["id"], None)
+        st.session_state["flash"] = "이전 대화를 찾지 못해 새 대화로 열었습니다."
+        st.rerun()
     histories = st.session_state["histories"]
     if not history:
         st.caption(f"{plain(dog['name'])}의 증상을 아래 입력창에 적어 주세요. 위치를 적으면 근처 병원도 찾아 드립니다.")
@@ -302,7 +325,7 @@ def consult_page(dog: dict) -> None:
     text = st.chat_input(f"{dog['name']}의 증상을 적어 주세요", max_chars=2000, disabled=job is not None)
     if text and text.strip() and job is None:
         history.append({"role": "user", "data": text})
-        st.session_state["job"] = {"dog_id": dog["id"], "room": key, "future": consult_runner().submit(
+        st.session_state["job"] = {"dog_id": dog["id"], "room": key, "text": text, "future": consult_runner().submit(
             run_consult, {"dog_id": dog["id"], "message": text, "location": location or None,
                           "conversation_id": conversation_id})}
         st.rerun()
@@ -327,8 +350,11 @@ def consult_page(dog: dict) -> None:
         target.append({"role": "assistant", "data": result["data"]})
         new_id = result["data"].get("conversation_id")
         if job["room"][0] == "new" and new_id:
-            # 새 대화가 서버에 대화방으로 저장됐습니다. 이 대화방으로 옮기고 목록을 새로 불러옵니다.
-            histories[("conv", new_id)] = histories.pop(job["room"])
+            # 새 대화가 서버에 대화방으로 저장됐습니다. 이번 질문과 답만 그 방으로 옮깁니다.
+            # (앞서 실패한 질문은 서버에 없는 내용이라 옮기지 않습니다)
+            histories.pop(job["room"], None)
+            histories[("conv", new_id)] = [{"role": "user", "data": job["text"]},
+                                          {"role": "assistant", "data": result["data"]}]
             if st.session_state["conv_of"].get(job["dog_id"]) is None:
                 st.session_state["conv_of"][job["dog_id"]] = new_id
         st.session_state.get("conv_lists", {}).pop(job["dog_id"], None)

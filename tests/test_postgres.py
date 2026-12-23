@@ -252,3 +252,23 @@ def test_deleting_dog_removes_its_conversations(repo):
     repo.conn.execute("DELETE FROM dogs WHERE id = %s", (dog.id,))
     assert repo.get_conversation(out.conversation_id) is None
     assert repo.list_turns(out.conversation_id) == []
+
+
+def test_backfill_runs_once_when_two_start_together(repo):
+    """서버와 스크립트가 동시에 init_schema를 불러도 옛 기록의 대화방은 한 벌만 생깁니다. (8차 점검)"""
+    import threading
+
+    dog = repo.create_dog(DogIn(name="콩이"))
+    for i in range(30):
+        repo.save_record(make_record(dog.id, NOW - timedelta(minutes=i), message=f"옛 기록 {i}"))
+    others = [PostgresRepository(URL) for _ in range(3)]
+    threads = [threading.Thread(target=o.init_schema) for o in others]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    for o in others:
+        o.conn.close()
+    assert len(repo.list_conversations(dog.id)) == 30
+    n = repo.conn.execute("SELECT count(*) AS n FROM chat_turns").fetchone()["n"]
+    assert n == 30
