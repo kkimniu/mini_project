@@ -317,3 +317,24 @@ def test_atomic_does_not_take_other_threads_writes(repo):
     done.set()
     t.join()
     assert [c.title for c in repo.list_conversations(1)] == ["다른 요청의 방"]
+
+
+def test_failed_setup_closes_connection(monkeypatch):
+    """연결 뒤 준비 단계에서 오류가 나면 연결을 닫습니다. (13차 점검)"""
+    import psycopg
+    import pgvector.psycopg
+    made = []
+    real_connect = psycopg.connect
+
+    def connect(*a, **kw):
+        made.append(real_connect(*a, **kw))
+        return made[-1]
+
+    def broken(conn):
+        raise RuntimeError("준비 실패 흉내")
+
+    monkeypatch.setattr(psycopg, "connect", connect)
+    monkeypatch.setattr(pgvector.psycopg, "register_vector", broken)
+    with pytest.raises(RuntimeError):
+        PostgresRepository(URL)
+    assert len(made) == 1 and made[0].closed

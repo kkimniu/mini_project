@@ -50,7 +50,7 @@ st.html("""<script>
     input.dataset.numberGuard = "1";
     input.setAttribute("inputmode", "decimal");
     input.addEventListener("compositionstart", () => cancel(input));
-    input.addEventListener("keydown", (e) => { if (e.isComposing || e.keyCode === 229) { e.preventDefault(); cancel(input); } });
+    input.addEventListener("keydown", (e) => { if (e.isComposing) { e.preventDefault(); cancel(input); } });
   };
   const scan = () => document.querySelectorAll('[data-testid="stNumberInput"] input').forEach(guard);
   scan();

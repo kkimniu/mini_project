@@ -165,8 +165,12 @@ class PostgresRepository:
 
         # 주소가 틀려 응답이 없을 때 오래 기다리지 않게 5초로 끊습니다.
         conn = psycopg.connect(self.database_url, autocommit=True, row_factory=dict_row, connect_timeout=5)
-        conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
-        register_vector(conn)
+        try:
+            conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+            register_vector(conn)
+        except Exception:
+            conn.close()  # 준비 중 오류가 나면 연결을 남기지 않습니다.
+            raise
         return conn
 
     def _execute(self, query: str, params=None):
