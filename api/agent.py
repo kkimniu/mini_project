@@ -45,7 +45,12 @@ reasons에는 판정 이유를 짧은 문장으로 2~4개 적습니다.
 - 자료를 찾지 못했다는 내용은 answer에만 쓰고 reasons에는 쓰지 않습니다. (프로그램이 따로 붙입니다)
 used_doc_ids에는 실제로 근거로 쓴 자료의 doc_id만 적습니다.
 related는 이 강아지의 건강·증상에 대한 질문이면 true, 날씨처럼 관계없는 질문이나
-고양이처럼 다른 동물에 대한 질문이면 false로 적습니다. (false면 증상 기록에 남기지 않습니다)"""
+고양이처럼 다른 동물에 대한 질문이면 false로 적습니다. (false면 증상 기록에 남기지 않습니다)
+question_only는 아직 일어나지 않은 일을 묻기만 한 질문이면 true로 적습니다.
+예: '타이레놀 먹여도 되나요?', '과산화수소로 토하게 해도 되나요?' (true면 증상 기록에 남기지 않습니다)
+- 이미 먹었거나, 이미 했거나, 지금 증상이 있으면 false입니다. 애매하면 false로 적습니다.
+- true면 level은 '관찰'로 하고, 하면 안 되는 것과 이미 했다면 할 일(바로 동물병원에 연락)을 알려 줍니다.
+  일어나지 않은 일(이물을 먹었을 수 있다 등)을 가정해 쓰지 않습니다."""
 
 TOOLS = [
     {
@@ -80,8 +85,9 @@ OUTPUT_SCHEMA = {
         "reasons": {"type": "array", "items": {"type": "string"}},
         "used_doc_ids": {"type": "array", "items": {"type": "integer"}},
         "related": {"type": "boolean"},
+        "question_only": {"type": "boolean"},
     },
-    "required": ["level", "answer", "reasons", "used_doc_ids", "related"],
+    "required": ["level", "answer", "reasons", "used_doc_ids", "related", "question_only"],
     "additionalProperties": False,
 }
 
@@ -128,6 +134,7 @@ class AgentResult:
     used_doc_ids: list[int]
     retrieved_docs: dict[int, dict] = field(default_factory=dict)
     related: bool = True  # False면 강아지 증상과 관계없는 질문
+    question_only: bool = False  # True면 아직 일어나지 않은 일을 묻기만 한 질문
 
 
 ToolFn = Callable[[dict], dict]
@@ -221,6 +228,7 @@ def run_agent(client, model: str, message: str, tools: dict[str, ToolFn]) -> Age
                 level=data["level"], answer=data["answer"], reasons=data["reasons"],
                 used_doc_ids=data["used_doc_ids"], retrieved_docs=retrieved,
                 related=data.get("related", True),
+                question_only=data.get("question_only", False),
             )
         except (json.JSONDecodeError, KeyError, TypeError) as e:
             raise AgentError("AI 답변의 형식이 올바르지 않습니다. 다시 시도해 주세요.") from e

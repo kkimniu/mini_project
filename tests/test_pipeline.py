@@ -163,3 +163,25 @@ def test_shows_five_hospitals_even_after_moving_some_down(services, repo):
         repo.add_hospital(f"고양이병원{i}", "서울 강남구", None, 37.4980, 127.0277)
     out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="강남역"), services, NOW)
     assert len(out.hospitals) == 5 and out.hospitals[0].name == "가까운동물병원"
+
+
+def test_question_only_is_not_saved_and_skips_repeat_rule(services, repo):
+    for i in (2, 1):
+        consult(ConsultIn(dog_id=1, message="노란 토를 했어요"), services, NOW - timedelta(days=i))
+    real = services.agent
+
+    def agent_question(message, tools):
+        r = real(message, tools)
+        r.question_only = True
+        return r
+
+    services.agent = agent_question
+    out = consult(ConsultIn(dog_id=1, message="토하면 과산화수소 먹여도 되나요?"), services, NOW)
+    assert out.id is None and len(repo.list_records(1)) == 2
+    assert out.level == "관찰"  # 지난 구토 2번과 합쳐 세지 않음
+    assert out.reasons[-1] == "실제로 일어난 일이 아니라 묻기만 한 질문이라 증상 기록에 남기지 않았습니다."
+
+
+def test_other_animal_emergency_goes_to_ai(services):
+    out = consult(ConsultIn(dog_id=1, message="고양이가 초콜릿을 먹었어요"), services, NOW)
+    assert out.rule is None and services.agent.calls == ["고양이가 초콜릿을 먹었어요"]
