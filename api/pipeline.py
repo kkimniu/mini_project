@@ -182,8 +182,12 @@ def follow_up_emergency(message: str, history: list, dog_name: str, now: datetim
     if not history:
         return None
     source = again_source(message, history, now)
-    if source and (rule := rules.rule_by_name(source.rule)) and rule.name not in rules.INGESTION_RULES:
-        return rule
+    if source and (rule := rules.rule_by_name(source.rule)):
+        if rule.name not in rules.INGESTION_RULES:
+            return rule
+        # '초콜릿 먹고 경련해요'처럼 먹은 일과 함께 말한 경련 같은 응급 증상이 또 나타났는지 봅니다.
+        if other := rules.check_emergency(source.message, dog_name, skip_rules=rules.INGESTION_RULES):
+            return other
     if not refers_to_eating(message, dog_name):
         return None
     # 최근 몇 턴(3일 안)에서 먹은 것을 찾습니다. 중간에 '몇 개까지 괜찮아요?' 같은 질문이 끼어도 됩니다.
