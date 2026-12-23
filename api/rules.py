@@ -212,6 +212,6 @@ def apply_repeat_rule(
                 return level, f"반복 규칙: 최근 3일 동안 '{symptom}' 증상이 {count}번 있었습니다. 이미 응급이라 응급도는 그대로입니다."
             return new_level, (
                 f"반복 규칙: 최근 3일 동안 {symptom} {count}번이라 "
-                f"응급도를 {level}에서 {new_level}(으)로 올렸습니다."
+                f"응급도를 {level}에서 {new_level}{'으로' if new_level == '응급' else '로'} 올렸습니다."
             )
     return level, None

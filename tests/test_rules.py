@@ -223,3 +223,9 @@ def test_new_keywords_skip_everyday_sentences():
               "아빠가 담배 피워요", "담배 냄새가 나요", "보라색 옷 입혔어요",
               "잇몸이 분홍색이에요", "소변을 못 가려요", "소파에서 떨어졌어요"]:
         assert rules.check_emergency(t) is None, t
+
+
+def test_repeat_rule_sentence_particle():
+    recent = [(NOW - timedelta(hours=1), ["구토"])] * 2
+    assert rules.apply_repeat_rule("관찰", ["구토"], recent, NOW)[1].endswith("관찰에서 주의로 올렸습니다.")
+    assert rules.apply_repeat_rule("주의", ["구토"], recent, NOW)[1].endswith("주의에서 응급으로 올렸습니다.")
