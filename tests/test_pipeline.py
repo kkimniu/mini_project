@@ -130,3 +130,10 @@ def test_no_hospital_within_30km(services):
     services.find_location = lambda q: {"lat": 33.5, "lon": 126.5, "label": q}  # 제주
     out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="섬"), services, NOW)
     assert out.hospitals == [] and "30km 안에서 동물병원을 찾지 못했습니다" in out.notice
+
+
+def test_emergency_puts_house_call_hospital_last(services, repo):
+    repo.add_hospital("출장진료전문동물병원", "서울 강남구", None, 37.4980, 127.0277)  # 가장 가까움
+    repo.add_hospital("24시동물병원", "서울 강남구", None, 37.5100, 127.0400)
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="강남역"), services, NOW)
+    assert [h.name for h in out.hospitals] == ["24시동물병원", "가까운동물병원", "출장진료전문동물병원"]

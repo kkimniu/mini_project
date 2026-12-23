@@ -71,7 +71,8 @@ def _build_services() -> Services:
     if st.anthropic_api_key:
         import anthropic
 
-        client = anthropic.Anthropic(api_key=st.anthropic_api_key)
+        # 다시 시도는 run_agent가 남은 시간을 보고 직접 합니다.
+        client = anthropic.Anthropic(api_key=st.anthropic_api_key, max_retries=0)
     else:
         log.warning("ANTHROPIC_API_KEY가 없습니다. AI 상담은 꺼지고 응급 규칙 상담만 동작합니다.")
 

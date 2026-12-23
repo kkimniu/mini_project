@@ -139,7 +139,7 @@ def test_emergency_without_particles():
     cases = {
         "진통제 먹었어요": "사람 약 섭취", "알약 삼켰어요": "사람 약 섭취",
         "세제 먹었어요": "세제·락스 섭취", "술 마셨어요": "술·알코올 섭취",
-        "숨 못 쉬어요": "호흡 곤란", "숨을 잘 못 쉬어요": "호흡 곤란", "잇몸이 하얘요": "호흡 곤란",
+        "숨 못 쉬어요": "호흡 곤란", "숨을 잘 못 쉬어요": "호흡 곤란", "잇몸이 하얘요": "잇몸·혀 색 이상",
         "소변 못 봐요": "소변을 못 봄", "못 일어나요": "의식 저하",
         "피 토했어요": "피를 토하거나 많은 혈변", "뼈가 목에 걸린 것 같아요": "목막힘·질식",
         "전선 씹었어요": "감전·화상·물에 빠짐", "벌한테 쏘였어요": "벌·뱀에 물림",
@@ -154,3 +154,71 @@ def test_wider_patterns_do_not_catch_everyday_sentences():
     for text in ["소변을 못 가려요", "오줌을 못 참아요", "차를 치웠어요", "목에 목걸이를 걸었어요",
                  "술래잡기하다 넘어졌어요", "노란 거품을 토했어요", "벌써 토했어요", "숨이 가빠요"]:
         assert rules.check_emergency(text) is None, text
+
+
+def test_negated_or_hypothetical_emergency_goes_to_ai():
+    for t in ["초콜릿은 안 먹었어요", "경련은 안 했어요", "경련 없어요", "경련은 하지 않았어요",
+              "경련하진 않았어요", "초콜릿 먹진 않았어요", "포도를 먹지는 않았어요",
+              "피를 토하진 않았어요", "의식이 없진 않아요", "숨을 못쉬진 않아요",
+              "혹시 초콜릿 먹으면 위험한가요?", "양파 먹으면 안 되죠?", "경련하면 어떻게 해요?",
+              "포도 줘도 돼요?", "혈변은 없어요"]:
+        assert rules.check_emergency(t) is None, t
+
+
+def test_real_emergency_still_caught_next_to_negation():
+    for t, name in [("숨을 안 쉬어요", "호흡 곤란"), ("의식이 없어요", "의식 저하"),
+                    ("초콜릿 먹었는데 토는 안 해요", "초콜릿 섭취"),
+                    ("초콜릿을 먹었으면 어떡해요", "초콜릿 섭취"),
+                    ("어제는 경련했는데 오늘은 괜찮아요", "경련·발작"),
+                    ("포도는 안 먹었는데 초콜릿을 먹었어요", "초콜릿 섭취"),
+                    ("경련은 없었는데 방금 또 경련했어요", "경련·발작")]:
+        rule = rules.check_emergency(t)
+        assert rule is not None and rule.name == name, t
+
+
+def test_vomit_with_particles():
+    for t in ["토만 했어요", "토도 했어요", "설사는 없고 토만 했어요", "토는 했어요"]:
+        assert "구토" in rules.extract_symptoms(t), t
+    assert "구토" not in rules.extract_symptoms("토도 안 했어요")
+
+
+def test_more_negated_symptoms():
+    for t in ["토하진 않았어요", "안 토해요", "피는 안 토했어요"]:
+        assert "구토" not in rules.extract_symptoms(t), t
+    assert "경련" not in rules.extract_symptoms("경련하진 않았어요")
+
+
+def test_not_stopping_or_while_or_gone_is_still_emergency():
+    for t, name in [("경련이 안 멈춰요", "경련·발작"), ("경련 안 멈춰요", "경련·발작"),
+                    ("발작이 안 끝나요", "경련·발작"), ("경련이 멈추지 않아요", "경련·발작"),
+                    ("발작이 끝나지 않아요", "경련·발작"), ("경련이 그치지 않아요", "경련·발작"),
+                    ("경련이 줄지 않아요", "경련·발작"),
+                    ("혈변이 멈추지 않아요", "피를 토하거나 많은 혈변"),
+                    ("혈변이 안 멈춰요", "피를 토하거나 많은 혈변"),
+                    ("경련하면서 침 흘려요", "경련·발작"), ("발작하면서 오줌 쌌어요", "경련·발작"),
+                    ("포도 먹으면서 놀았어요", "포도·건포도 섭취"),
+                    ("식탁 위 초콜릿이 없어졌어요", "초콜릿 섭취"), ("포도가 없어졌어요", "포도·건포도 섭취"),
+                    ("경련 안 했는데 지금 해요", "경련·발작"),
+                    ("초콜릿은 안 먹었는데 토해요", "초콜릿 섭취")]:
+        rule = rules.check_emergency(t)
+        assert rule is not None and rule.name == name, t
+
+
+def test_sourced_dangers_are_emergency():
+    for t, name in [("쵸콜릿 먹었어요", "초콜릿 섭취"), ("타이레놀 먹었어요", "사람 약 섭취"),
+                    ("아스피린 먹었어요", "사람 약 섭취"), ("이부프로펜을 삼켰어요", "사람 약 섭취"),
+                    ("부루펜 먹었어요", "사람 약 섭취"), ("담배꽁초 먹었어요", "담배·니코틴 섭취"),
+                    ("담배를 씹었어요", "담배·니코틴 섭취"), ("건전지 삼켰어요", "건전지 삼킴"),
+                    ("배터리를 깨물었어요", "건전지 삼킴"), ("혀가 보라색이에요", "잇몸·혀 색 이상"),
+                    ("잇몸이 창백해요", "잇몸·혀 색 이상"), ("소변을 하루 종일 못 봐요", "소변을 못 봄"),
+                    ("높은 데서 떨어졌어요", "사고·추락")]:
+        rule = rules.check_emergency(t)
+        assert rule is not None and rule.name == name, t
+
+
+def test_new_keywords_skip_everyday_sentences():
+    for t in ["타이레놀 먹여도 돼요?", "진통제 먹여도 돼요?", "타이레놀 먹이면 안 돼요?",
+              "타이레놀은 안 먹었어요", "핸드폰 배터리가 없어요", "배터리 충전했어요",
+              "아빠가 담배 피워요", "담배 냄새가 나요", "보라색 옷 입혔어요",
+              "잇몸이 분홍색이에요", "소변을 못 가려요", "소파에서 떨어졌어요"]:
+        assert rules.check_emergency(t) is None, t

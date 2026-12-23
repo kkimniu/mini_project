@@ -5,6 +5,7 @@ FastAPI 서버(uvicorn api.main:app)가 먼저 켜져 있어야 합니다.
 """
 
 import os
+import re
 
 import httpx
 import pandas as pd
@@ -26,6 +27,9 @@ RULE_PREFIXES = ("응급 규칙", "반복 규칙")
 st.set_page_config(page_title="병원갈까", page_icon="🐶")
 
 
+URGENT_HINT = "급하면 기다리지 말고 동물병원에 전화해 주세요."
+
+
 class ApiError(Exception):
     pass
 
@@ -34,6 +38,8 @@ def call_api(method: str, path: str, **kwargs):
     """API를 부릅니다. 실패하면 사용자에게 보여 줄 문장으로 ApiError를 냅니다."""
     try:
         res = httpx.request(method, f"{API_URL}{path}", timeout=120, **kwargs)
+    except httpx.TimeoutException:
+        raise ApiError("AI 서버의 답변이 너무 늦습니다. 잠시 뒤 다시 시도해 주세요.")
     except httpx.HTTPError:
         raise ApiError("AI 서버에 연결하지 못했습니다. 서버가 켜져 있는지 확인해 주세요.")
     if res.status_code >= 400:
@@ -43,8 +49,7 @@ def call_api(method: str, path: str, **kwargs):
             detail = None
         if res.status_code >= 500:
             reason = detail if isinstance(detail, str) else "AI 서버에 문제가 생겼습니다."
-            raise ApiError(f"{reason}\n\n잠시 뒤 다시 시도해 주세요. "
-                           "급하면 기다리지 말고 동물병원에 전화해 주세요.")
+            raise ApiError(f"{reason}\n\n잠시 뒤 다시 시도해 주세요. {URGENT_HINT}")
         if not isinstance(detail, str):
             detail = "요청을 처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요."
         raise ApiError(detail)
@@ -71,6 +76,32 @@ def md(text: str) -> str:
     return text.replace("~", r"\~")
 
 
+def answer_md(text: str) -> str:
+    """AI 답변의 줄바꿈을 유지합니다. 번호 목록 바로 뒤 문장이 마지막 항목에 붙지 않게 빈 줄을 넣습니다."""
+    lines = md(text).split("\n")
+    out = []
+    for i, line in enumerate(lines):
+        if i and re.match(r"\s*\d+\.\s", lines[i - 1]) and line.strip() and not re.match(r"\s*\d+\.\s", line):
+            out.append("")
+        out.append(line)
+    return "  \n".join(out)
+
+
+def plain(text: str, one_line: bool = True) -> str:
+    """사용자 글·공공데이터처럼 서식이 아닌 글을 글자 그대로 보이게 합니다.
+
+    예: 병원 이름의 '*출장진료', 자료 제목의 줄바꿈, '# 1. 토했어요' 같은 입력
+    """
+    lines = [" ".join(text.split())] if one_line else [" ".join(x.split()) for x in text.splitlines()]
+    out = []
+    for line in lines:
+        line = re.sub(r"([\\`*_\[\]#>~|$])", r"\\\1", line)
+        line = re.sub(r"^(\d+)\.", r"\1\\.", line)  # '1.'로 시작하면 번호 목록이 되지 않게
+        line = re.sub(r"^([-+])", r"\\\1", line)  # '-'로 시작하면 글머리 기호가 되지 않게
+        out.append(line)
+    return "  \n".join(out)
+
+
 def level_badge(level: str) -> str:
     icon, color, _ = LEVELS[level]
     return f":{color}-badge[{icon} {level}]"
@@ -92,9 +123,9 @@ def show_sources(sources: list[dict]) -> None:
         return
     with st.expander(f"참고한 자료 {len(sources)}건"):
         for s in sources:
-            st.markdown(f"- [{md(s['title'])}]({s['url']})" if s.get("url") else f"- {md(s['title'])}")
+            st.markdown(f"- [{plain(s['title'])}]({s['url']})" if s.get("url") else f"- {plain(s['title'])}")
             if s.get("snippet"):
-                st.caption(md(s["snippet"]))
+                st.caption(plain(s["snippet"]))
 
 
 def show_hospitals(hospitals: list[dict], location_label: str | None = None) -> None:
@@ -102,15 +133,15 @@ def show_hospitals(hospitals: list[dict], location_label: str | None = None) -> 
         return
     st.subheader("근처 동물병원")
     if location_label:
-        st.caption(f"기준 위치: {md(location_label)} · 다른 곳이면 왼쪽 '내 위치'를 더 자세히 적어 주세요.")
+        st.caption(f"기준 위치: {plain(location_label)} · 다른 곳이면 왼쪽 '내 위치'를 더 자세히 적어 주세요.")
     st.map(pd.DataFrame(hospitals)[["lat", "lon"]], size=40)
     for i, h in enumerate(hospitals, 1):
         p = h.get("phone")
         # 지역번호가 없는 번호는 눌러서 걸면 다른 곳으로 갈 수 있어 글자로만 보여 줍니다.
         phone = "" if not p else (f" · ☎ {p}" if "지역번호 없음" in p else f" · [☎ {p}](tel:{p})")
-        st.markdown(f"**{i}. {h['name']}** · {h['distance_km']}km{phone}")
+        st.markdown(f"**{i}. {plain(h['name'])}** · {h['distance_km']}km{phone}")
         if h.get("address"):
-            st.caption(h["address"])
+            st.caption(plain(h["address"]))
 
 
 def show_result(r: dict) -> None:
@@ -120,7 +151,7 @@ def show_result(r: dict) -> None:
         show_hospitals(r["hospitals"], r.get("location_label"))
         if r.get("notice"):
             st.info(r["notice"], icon="📞")
-    st.markdown(md(r["answer"]).replace("\n", "  \n"))  # 줄바꿈 유지
+    st.markdown(answer_md(r["answer"]))  # 줄바꿈 유지
     show_reasons(r["reasons"], r.get("rule"))
     show_sources(r["sources"])
     if r["level"] != "응급":
@@ -171,20 +202,22 @@ def consult_page(dog: dict) -> None:
             if msg["role"] == "assistant":
                 show_result(msg["data"])
             else:
-                st.markdown(md(msg["data"]))
+                st.markdown(plain(msg["data"], one_line=False))
 
     text = st.chat_input(f"{dog['name']}의 증상을 적어 주세요", max_chars=2000)
     if text and text.strip():
         history.append({"role": "user", "data": text})
         with st.chat_message("user"):
-            st.markdown(md(text))
+            st.markdown(plain(text, one_line=False))
         with st.chat_message("assistant"):
             try:
                 with st.spinner("상담 중입니다..."):
                     result = call_api("POST", "/consult", json={
                         "dog_id": dog["id"], "message": text, "location": location or None})
             except ApiError as e:
-                st.error(f"상담하지 못했습니다.\n\n{e}", icon="😢")
+                # 어떤 이유로 실패하든 안전 안내를 붙입니다. (5xx 문구에 이미 있으면 다시 붙이지 않습니다)
+                msg = str(e) if URGENT_HINT in str(e) else f"{e}\n\n{URGENT_HINT}"
+                st.error(f"상담하지 못했습니다.\n\n{msg}", icon="😢")
                 return
             show_result(result)
         history.append({"role": "assistant", "data": result})
@@ -224,8 +257,8 @@ def records_page(dog: dict) -> None:
         label = ", ".join(r["symptoms"]) or r.get("rule") or "증상 미분류"
         with st.expander(f"{ts.strftime('%H:%M')} · {LEVELS[r['level']][0]} {r['level']} · {label}"):
             st.markdown(f"{level_badge(r['level'])} " + " ".join(f":gray-badge[{s}]" for s in r["symptoms"]))
-            st.markdown(f"**보호자 입력:** {md(r['message'])}")
-            st.markdown(md(r["answer"]).replace("\n", "  \n"))
+            st.markdown(f"**보호자 입력:** {plain(r['message'])}")
+            st.markdown(answer_md(r["answer"]))
             show_reasons(r["reasons"], r.get("rule"))
             show_sources(r["sources"])
             if r["hospitals"]:

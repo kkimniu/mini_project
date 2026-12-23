@@ -136,3 +136,71 @@ def test_server_starts_without_anthropic_key(monkeypatch):
         assert r.status_code == 503 and "ANTHROPIC_API_KEY" in r.json()["detail"]
     finally:
         get_services.cache_clear()
+
+
+# 상담 시간 제한과 다시 시도
+from api import agent as agent_mod
+
+OK = NS(stop_reason="end_turn", content=[NS(type="text", text=(
+    '{"level": "관찰", "answer": "답", "reasons": ["이유"], "used_doc_ids": [], "related": true}'))])
+
+
+def calls(*results):
+    """results를 차례로 돌려주거나(응답) 던지는(예외) 가짜 create와 호출 기록을 만듭니다."""
+    seen = []
+
+    def create(**kw):
+        seen.append(kw)
+        r = results[len(seen) - 1]
+        if isinstance(r, Exception):
+            raise r
+        return r
+    return NS(messages=NS(create=create)), seen
+
+
+def test_retries_once_on_server_error(monkeypatch):
+    monkeypatch.setattr(agent_mod, "RETRY_WAIT_SECONDS", 0)
+    client, seen = calls(status_error(anthropic.InternalServerError, 500), OK)
+    assert run_agent(client, "m", "x", {}).level == "관찰"
+    assert len(seen) == 2
+
+
+def test_retries_only_once(monkeypatch):
+    monkeypatch.setattr(agent_mod, "RETRY_WAIT_SECONDS", 0)
+    client, seen = calls(anthropic.APIConnectionError(request=REQ), anthropic.APIConnectionError(request=REQ))
+    with pytest.raises(AgentError) as e:
+        run_agent(client, "m", "x", {})
+    assert e.value.status_code == 502 and len(seen) == 2
+
+
+def test_no_retry_on_bad_key(monkeypatch):
+    monkeypatch.setattr(agent_mod, "RETRY_WAIT_SECONDS", 0)
+    client, seen = calls(status_error(anthropic.AuthenticationError, 401))
+    with pytest.raises(AgentError):
+        run_agent(client, "m", "x", {})
+    assert len(seen) == 1
+
+
+def test_each_request_has_timeout_within_limit():
+    client, seen = calls(OK)
+    run_agent(client, "m", "x", {})
+    assert 0 < seen[0]["timeout"] <= agent_mod.REQUEST_TIMEOUT_SECONDS
+
+
+def test_deadline_stops_before_screen_gives_up(monkeypatch):
+    assert agent_mod.DEADLINE_SECONDS < 120  # 화면이 기다리는 시간보다 짧아야 합니다.
+    monkeypatch.setattr(agent_mod, "DEADLINE_SECONDS", 0)
+    client, seen = calls(OK)
+    with pytest.raises(AgentError) as e:
+        run_agent(client, "m", "x", {})
+    assert e.value.status_code == 504 and "너무 늦어" in e.value.message and seen == []
+
+
+def test_failed_consult_saves_no_record(services):
+    def failing(message, tools):
+        raise AgentError(agent_mod.TOO_SLOW, 504)
+
+    services.agent = failing
+    with pytest.raises(AgentError):
+        consult(ConsultIn(dog_id=1, message="귀를 긁어요"), services)
+    assert services.repo.list_records(1) == []

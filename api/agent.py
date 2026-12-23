@@ -9,6 +9,7 @@ Claude가 스스로 부르는 도구는 두 개입니다.
 """
 
 import json
+import time
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -35,6 +36,8 @@ SYSTEM_PROMPT = """당신은 '병원갈까'의 반려견 건강 상담 도우미
 - 증상이 가볍고 위험한 신호 없이 평소처럼 먹고 움직이면 '관찰'을 고릅니다.
 - 최근 기록이 없다는 것만으로는 응급도를 올리지 않습니다.
 - 존댓말(합니다체)로, 짧은 문장으로 씁니다. 집에서 확인할 것을 2~4개 알려 줍니다.
+- 높임말은 보호자에게만 씁니다. 강아지에게는 '드시다', '주무시다' 대신 '먹다', '자다'를 씁니다.
+- 집에서 확인할 것은 줄을 바꿔 '1. ', '2. ' 번호 목록으로 한 줄에 하나씩 씁니다.
 
 마지막 답은 정해진 JSON 형식으로만 씁니다.
 reasons에는 판정 이유를 짧은 문장으로 2~4개 적습니다.
@@ -129,28 +132,52 @@ class AgentResult:
 
 ToolFn = Callable[[dict], dict]
 
+# 화면은 120초를 기다립니다. 상담 전체를 그보다 짧게 끊어야 '화면은 실패, 기록은 저장'이 생기지 않습니다.
+DEADLINE_SECONDS = 90
+REQUEST_TIMEOUT_SECONDS = 30  # Claude 호출 한 번의 최대 시간
+RETRY_WAIT_SECONDS = 1.0
+TOO_SLOW = "AI 답변이 너무 늦어 멈췄습니다. 잠시 뒤에 다시 시도해 주세요."
+
+
+def _retryable(e: anthropic.APIError) -> bool:
+    """잠깐 기다렸다 다시 해 볼 만한 오류인지 봅니다. (연결·시간 초과, 요청 많음, 서버 오류)"""
+    if isinstance(e, anthropic.APIConnectionError):
+        return True
+    return isinstance(e, anthropic.APIStatusError) and (e.status_code == 429 or e.status_code >= 500)
+
 
 def run_agent(client, model: str, message: str, tools: dict[str, ToolFn]) -> AgentResult:
     """도구 호출이 끝날 때까지 Claude와 주고받습니다 (manual tool-use loop)."""
     messages: list[dict] = [{"role": "user", "content": message}]
     retrieved: dict[int, dict] = {}
+    deadline = time.monotonic() + DEADLINE_SECONDS
+    retried = False  # 다시 시도는 상담 한 번에 한 번만 합니다.
 
     for _ in range(MAX_TURNS):
-        try:
-            response = client.messages.create(
-                model=model,
-                max_tokens=16000,
-                system=SYSTEM_PROMPT,
-                tools=TOOLS,
-                messages=messages,
-                thinking={"type": "adaptive"},
-                output_config={
-                    "effort": "medium",
-                    "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA},
-                },
-            )
-        except anthropic.APIError as e:
-            raise translate_api_error(e) from e
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 1:
+                raise AgentError(TOO_SLOW, 504)
+            try:
+                response = client.messages.create(
+                    model=model,
+                    max_tokens=16000,
+                    system=SYSTEM_PROMPT,
+                    tools=TOOLS,
+                    messages=messages,
+                    thinking={"type": "adaptive"},
+                    output_config={
+                        "effort": "medium",
+                        "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA},
+                    },
+                    timeout=min(REQUEST_TIMEOUT_SECONDS, remaining),
+                )
+                break
+            except anthropic.APIError as e:
+                if retried or not _retryable(e) or deadline - time.monotonic() <= RETRY_WAIT_SECONDS + 5:
+                    raise translate_api_error(e) from e
+                retried = True
+                time.sleep(RETRY_WAIT_SECONDS)
 
         if response.stop_reason == "refusal":
             raise AgentError("AI가 이 요청에 답하지 않았습니다.")
