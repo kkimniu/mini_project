@@ -171,7 +171,8 @@ def test_follow_up_goes_to_same_conversation(monkeypatch):
     _send(at, "노란 토를 했어요")
     _send(at, "그럼 밥은 언제 줘요?")
     assert [s["conversation_id"] for s in sent] == [None, 7]
-    assert any(b.label.endswith("노란 토를 했어요") for b in at.sidebar.button)
+    # 지금 보고 있는 방은 굵은 글씨(**…**)로, 날짜는 '오늘' 같은 말로 보입니다
+    assert any(b.label.strip("*").endswith("노란 토를 했어요") and b.label.startswith("**") for b in at.sidebar.button)
     assert len(at.chat_message) == 4  # 질문 2개 + 답 2개가 한 방에 보임
 
     at.sidebar.button[0].click()  # ✏️ 새 대화
@@ -277,3 +278,49 @@ def test_new_chat_button_clears_failed_message(monkeypatch):
     at.sidebar.button[0].click()  # ✏️ 새 대화
     at.run()
     assert len(at.chat_message) == 0
+
+
+def test_day_label():
+    """대화 목록 날짜: 오늘/어제/같은 해는 'M월 D일', 다른 해는 연도까지."""
+    import ast
+    import pandas as pd
+    tree = ast.parse(open(APP, encoding="utf8").read())
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "day_label")
+    ns: dict = {"pd": pd}
+    exec(compile(ast.Module([fn], []), APP, "exec"), ns)
+    day_label = ns["day_label"]
+    now = pd.Timestamp.now(tz="Asia/Seoul")
+    assert day_label(now) == "오늘"
+    assert day_label(now - pd.Timedelta(days=1)) == "어제"
+    old = now - pd.Timedelta(days=400)
+    assert day_label(old) == f"{old.year}년 {old.month}월 {old.day}일"
+
+
+def test_room_moves_when_server_gives_new_id(monkeypatch):
+    """열어 둔 방이 서버에 없어 새 방 번호가 오면, 다음 질문은 그 새 번호로 보냅니다."""
+    sent = []
+    convs = [{"id": 5, "dog_id": 1, "title": "옛 대화", "created_at": "2026-12-20T00:00:00Z",
+              "updated_at": "2026-12-20T00:00:00Z"}]
+
+    def fake(method, url, timeout=None, **kw):
+        path = httpx.URL(url).path
+        if path == "/dogs":
+            return Resp(200, [{"id": 1, "name": "콩이"}])
+        if path == "/consult":
+            sent.append(kw["json"])
+            return Resp(200, _turn(kw["json"]["message"], 9))
+        if path == "/dogs/1/conversations":
+            return Resp(200, convs)
+        if path == "/conversations/5/turns":
+            return Resp(200, [])
+        return Resp(200, [])
+
+    monkeypatch.setattr(httpx, "request", fake)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    next(b for b in at.sidebar.button if "옛 대화" in b.label).click()
+    at.run()
+    _send(at, "귀를 긁어요")
+    _send(at, "언제부터 봐야 해요?")
+    assert [s["conversation_id"] for s in sent] == [5, 9]
+    assert len(at.chat_message) == 4

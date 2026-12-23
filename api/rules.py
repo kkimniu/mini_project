@@ -91,7 +91,8 @@ EMERGENCY_IGNORE: tuple[str, ...] = ("처방약", "처방받은약", "포도당"
                                      "락스로청소", "락스로바닥", "락스로소독", "락스로닦", "락스청소",
                                      "알코올솜", "알코올스왑", "알코올소독", "알코올로소독", "알코올로닦",
                                      "항경련제", "항경련", "경련약", "발작약", "발작예방약",
-                                     "기절할만큼", "기절할뻔", "기절하는줄", "기절초풍")
+                                     "기절할만큼", "기절할뻔", "기절하는줄", "기절초풍",
+                                     "마늘냄새", "양파냄새", "마늘향", "양파향")
 
 # 구토의 '토'는 한 글자라 글자 포함 검사로는 '토마토', '토요일'도 잡습니다.
 # 그래서 '토' 앞이 한글이 아니거나 조사, 또는 '다시·자꾸·계속·먹고·어제'처럼 흔히 붙는 말일 때만 구토로 봅니다.
@@ -152,7 +153,8 @@ _SKIP_CHARS = re.compile(r"[\s\.,!?~·]")
 # '경련은 아닌 것 같아요'처럼 확신이 없는 말은 응급 쪽으로 둡니다.
 _EMERGENCY_SKIP_RE = re.compile(
     r"^(?:증상)?(?:은|는|이|가|을|를|도|만)?"
-    r"(?:안(?:했|해|하|함|먹|마셨|마셔|마시|핥|삼켰|삼키|씹|줬|줘)"
+    r"(?:안(?:했|해|하|함|먹|마셨|마셔|마시|핥|삼켰|삼키|씹|줬|줘|들어|넣)"
+    r"|(?:뺀|빼고|빠진)"
     r"|(?:하는|한|먹은|마신|핥은|삼킨)?(?:건|게|거)?아(?:니(?:고|에요|예요|야|라|었)|님)"
     r"|(?:먹은|마신|한|핥은|삼킨|씹은)적(?:은|이)?없"
     r"|(?:할|일으킬)?까봐|걱정"
@@ -259,8 +261,14 @@ _VERB_TAIL_RE = re.compile(r"(?:을|를|이|가|은|는|도|에|에서|한테|�
                            r"(?:먹|마시|마셨|마셔|핥|삼키|삼켰|삼켜|삼킴|삼킨|씹|깨물|줬|주었)$")
 
 
-def emergency_words(text: str, dog_name: str | None = None) -> list[str]:
-    """글에 나온 응급 단어(초콜릿, 타이레놀 등)를 돌려줍니다. 부정·가정이어도 꺼냅니다.
+# 먹거나 삼켜서 생기는 응급 규칙입니다. '방금 그거 먹었어요'처럼 앞 질문을 가리킬 때는 이 규칙만 다시 봅니다.
+INGESTION_RULES = frozenset({"초콜릿 섭취", "포도·건포도 섭취", "자일리톨 섭취", "양파·마늘 섭취", "마카다미아 섭취",
+                             "술·알코올 섭취", "사람 약 섭취", "쥐약·살충제·부동액 섭취", "담배·니코틴 섭취",
+                             "건전지 삼킴", "세제·락스 섭취"})
+
+
+def emergency_words(text: str, dog_name: str | None = None) -> list[tuple[EmergencyRule, str]]:
+    """글에 나온 응급 단어(초콜릿, 타이레놀 등)를 (규칙, 단어)로 돌려줍니다. 부정·가정이어도 꺼냅니다.
 
     대화방에서 '방금 그거 먹었어요'처럼 앞 질문을 가리킬 때, 앞 질문의 단어를 이번 메시지에 붙여 다시 확인하는 데 씁니다.
     """
@@ -271,10 +279,10 @@ def emergency_words(text: str, dog_name: str | None = None) -> list[str]:
     for word in EMERGENCY_IGNORE:
         norm = norm.replace(word, "#" * len(word))
     found = []
-    for _rule, pattern in _EMERGENCY_RE:
+    for rule, pattern in _EMERGENCY_RE:
         for m in pattern.finditer(norm):
             if not any(s <= m.start() and m.end() <= e for s, e in spans):
-                found.append(_VERB_TAIL_RE.sub("", m.group()) or m.group())
+                found.append((rule, _VERB_TAIL_RE.sub("", m.group()) or m.group()))
     return list(dict.fromkeys(found))
 
 
