@@ -85,12 +85,17 @@ def dog_summary(dog: Dog) -> str:
     return ", ".join(parts)
 
 
+KST = timezone(timedelta(hours=9), "KST")
+
+
 def get_pet_profile(repo: Repository, dog: Dog, now: datetime) -> dict:
+    """프로필과 최근 기록. 시각은 모두 한국 시간으로 맞춰, AI가 '어제'·'오늘'을 견줄 수 있게 합니다."""
     recent = repo.records_since(dog.id, now - timedelta(days=PROFILE_DAYS))
     return {
+        "now": now.astimezone(KST).isoformat(timespec="minutes"),
         "profile": dog.model_dump(),
         "recent_records": [
-            {"date": r.created_at.isoformat(timespec="minutes"), "message": r.message,
+            {"date": r.created_at.astimezone(KST).isoformat(timespec="minutes"), "message": r.message,
              "symptoms": r.symptoms, "level": r.level}
             for r in recent
         ],

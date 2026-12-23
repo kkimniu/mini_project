@@ -56,7 +56,8 @@ TOOLS = [
     {
         "name": "get_pet_profile",
         "description": "상담 중인 강아지의 프로필(이름, 견종, 나이, 체중, 성별, 중성화, 지병)과 "
-                       "최근 7일 동안의 증상 기록을 가져옵니다.",
+                       "최근 7일 동안의 증상 기록을 가져옵니다. now는 지금 한국 시각이고, "
+                       "기록의 date도 한국 시각입니다.",
         "strict": True,
         "input_schema": {"type": "object", "properties": {}, "required": [],
                          "additionalProperties": False},

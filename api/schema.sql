@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS dogs (
     conditions  TEXT,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- 데모 스크립트가 넣은 강아지 표시 (--reset은 이 강아지만 지웁니다)
+ALTER TABLE dogs ADD COLUMN IF NOT EXISTS is_demo BOOLEAN NOT NULL DEFAULT false;
 
 -- 상담 이력 = 증상 기록
 CREATE TABLE IF NOT EXISTS consultations (

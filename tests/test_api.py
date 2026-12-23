@@ -41,3 +41,36 @@ def test_records_limit(services):
         assert len(c.get("/dogs/1/records", params={"limit": 2}).json()) == 2
     finally:
         app.dependency_overrides.clear()
+
+
+def test_bad_inputs_get_422_not_500(services):
+    app.dependency_overrides[get_services] = lambda: services
+    try:
+        c = TestClient(app)
+        for body in ('{"name":"a","age_years":NaN}', '{"name":"a","weight_kg":Infinity}'):
+            r = c.post("/dogs", content=body, headers={"content-type": "application/json"})
+            assert r.status_code == 422
+        assert c.post("/dogs", json={"name": "a", "breed": "x" * 51}).status_code == 422
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_text_is_cleaned(services):
+    app.dependency_overrides[get_services] = lambda: services
+    try:
+        c = TestClient(app)
+        dog = c.post("/dogs", json={"name": "보\u0000리", "breed": "   ", "conditions": "  "}).json()
+        assert dog["name"] == "보리" and dog["breed"] is None and dog["conditions"] is None
+        r = c.post("/consult", json={"dog_id": 1, "message": "포도를 먹었어요\u0000"})
+        assert r.status_code == 200 and r.json()["level"] == "응급"
+        assert "\u0000" not in r.json()["message"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_records_of_unknown_dog_is_404(services):
+    app.dependency_overrides[get_services] = lambda: services
+    try:
+        assert TestClient(app).get("/dogs/9999/records").status_code == 404
+    finally:
+        app.dependency_overrides.clear()

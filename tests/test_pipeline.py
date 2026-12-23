@@ -185,3 +185,12 @@ def test_question_only_is_not_saved_and_skips_repeat_rule(services, repo):
 def test_other_animal_emergency_goes_to_ai(services):
     out = consult(ConsultIn(dog_id=1, message="고양이가 초콜릿을 먹었어요"), services, NOW)
     assert out.rule is None and services.agent.calls == ["고양이가 초콜릿을 먹었어요"]
+
+
+def test_profile_gives_now_and_dates_in_korean_time(services, repo):
+    from api.pipeline import get_pet_profile
+
+    consult(ConsultIn(dog_id=1, message="토했어요"), services, NOW)  # 12:00 UTC = 21:00 KST
+    p = get_pet_profile(repo, repo.get_dog(1), NOW)
+    assert p["now"] == "2026-12-24T21:00+09:00"
+    assert p["recent_records"][0]["date"] == "2026-12-24T21:00+09:00"

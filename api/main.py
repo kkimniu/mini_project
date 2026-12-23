@@ -8,7 +8,9 @@ import threading
 from contextlib import asynccontextmanager
 from functools import lru_cache
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from .agent import AgentError, run_agent
 from .config import get_settings
@@ -38,6 +40,16 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="병원갈까 API", version="0.1.0", lifespan=lifespan)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """입력 오류를 422로 돌려줍니다.
+
+    보낸 값(input)은 빼고 돌려줍니다. NaN 같은 값은 JSON으로 다시 만들 수 없어 500이 되기 때문입니다.
+    """
+    detail = [{k: v for k, v in e.items() if k not in ("input", "ctx", "url")} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": detail})
 
 
 _services_lock = threading.Lock()
@@ -118,6 +130,8 @@ def get_dog(dog_id: int, s: Services = Depends(get_services)) -> Dog:
 @app.get("/dogs/{dog_id}/records", response_model=list[Record])
 def list_records(dog_id: int, limit: int = Query(50, ge=1, le=1000),
                  s: Services = Depends(get_services)) -> list[Record]:
+    if s.repo.get_dog(dog_id) is None:
+        raise HTTPException(404, "강아지를 찾을 수 없습니다.")
     return s.repo.list_records(dog_id, limit)
 
 

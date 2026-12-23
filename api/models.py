@@ -13,19 +13,30 @@ DISCLAIMER = (
 )
 
 
+def _clean(v):
+    """글이면 DB에 넣을 수 없는 NUL 문자를 빼고 앞뒤 공백을 지웁니다."""
+    return v.replace("\x00", "").strip() if isinstance(v, str) else v
+
+
 class DogIn(BaseModel):
     name: str = Field(min_length=1, max_length=50)
-
-    @field_validator("name", mode="before")
-    @classmethod
-    def _strip_name(cls, v):
-        return v.strip() if isinstance(v, str) else v
-    breed: str | None = None
-    age_years: float | None = Field(default=None, ge=0, le=30)
-    weight_kg: float | None = Field(default=None, gt=0, le=100)
+    breed: str | None = Field(default=None, max_length=50)
+    age_years: float | None = Field(default=None, ge=0, le=30, allow_inf_nan=False)
+    weight_kg: float | None = Field(default=None, gt=0, le=100, allow_inf_nan=False)
     sex: Literal["수컷", "암컷"] | None = None
     neutered: bool | None = None
     conditions: str | None = Field(default=None, max_length=500)
+
+    @field_validator("name", "breed", "conditions", mode="before")
+    @classmethod
+    def _clean_text(cls, v):
+        return _clean(v)
+
+    @field_validator("breed", "conditions")
+    @classmethod
+    def _empty_to_none(cls, v):
+        """공백뿐인 견종·지병은 적지 않은 것으로 봅니다."""
+        return v or None
 
 
 class Dog(DogIn):
@@ -42,8 +53,8 @@ class ConsultIn(BaseModel):
     @field_validator("message", "location", mode="before")
     @classmethod
     def _strip(cls, v):
-        """앞뒤 공백을 지웁니다. 공백뿐인 위치는 위치가 없는 것으로 봅니다."""
-        return v.strip() if isinstance(v, str) else v
+        """NUL 문자와 앞뒤 공백을 지웁니다. 공백뿐인 위치는 위치가 없는 것으로 봅니다."""
+        return _clean(v)
 
     @field_validator("location")
     @classmethod

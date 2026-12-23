@@ -41,3 +41,12 @@ def test_missing_database_url_gives_friendly_error():
                          capture_output=True, text=True, cwd=os.path.dirname(os.path.dirname(__file__)))
     assert out.returncode == 1
     assert "DATABASE_URL" in out.stderr and "Traceback" not in out.stderr
+
+
+def test_seed_marks_only_demo_dogs():
+    from api.models import DogIn
+
+    repo = MemoryRepository()
+    mine = repo.create_dog(DogIn(name="초코", breed="진돗개"))
+    seed_demo.seed(repo, NOW)
+    assert mine.id not in repo.demo_dog_ids and len(repo.demo_dog_ids) == 2

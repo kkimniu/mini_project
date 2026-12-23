@@ -20,7 +20,7 @@ class VetDoc(dict):
 
 
 class Repository(Protocol):
-    def create_dog(self, dog: DogIn) -> Dog: ...
+    def create_dog(self, dog: DogIn, is_demo: bool = False) -> Dog: ...
     def list_dogs(self) -> list[Dog]: ...
     def get_dog(self, dog_id: int) -> Dog | None: ...
     def save_record(self, record: Record) -> Record: ...
@@ -55,10 +55,13 @@ class MemoryRepository:
         self.records: list[Record] = []
         self.docs: list[tuple[VetDoc, list[float]]] = []
         self.hospitals: list[dict] = []
+        self.demo_dog_ids: set[int] = set()
 
-    def create_dog(self, dog: DogIn) -> Dog:
+    def create_dog(self, dog: DogIn, is_demo: bool = False) -> Dog:
         new = Dog(id=len(self.dogs) + 1, **dog.model_dump())
         self.dogs[new.id] = new
+        if is_demo:
+            self.demo_dog_ids.add(new.id)
         return new
 
     def list_dogs(self) -> list[Dog]:
@@ -135,13 +138,13 @@ class PostgresRepository:
         self._execute(SCHEMA_PATH.read_text(encoding="utf-8"))
 
     # 강아지 프로필
-    def create_dog(self, dog: DogIn) -> Dog:
+    def create_dog(self, dog: DogIn, is_demo: bool = False) -> Dog:
         d = dog.model_dump()
         row = self._execute(
-            """INSERT INTO dogs (name, breed, age_years, weight_kg, sex, neutered, conditions)
+            """INSERT INTO dogs (name, breed, age_years, weight_kg, sex, neutered, conditions, is_demo)
                VALUES (%(name)s, %(breed)s, %(age_years)s, %(weight_kg)s, %(sex)s,
-                       %(neutered)s, %(conditions)s) RETURNING id""",
-            d,
+                       %(neutered)s, %(conditions)s, %(is_demo)s) RETURNING id""",
+            {**d, "is_demo": is_demo},
         ).fetchone()
         return Dog(id=row["id"], **d)
 
