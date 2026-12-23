@@ -94,13 +94,21 @@ NOT_CITED_REASON = "찾은 상담 자료가 이 질문과 잘 맞지 않아 일�
 # 응급을 놓치지 않는 쪽으로 넓게 잡습니다. (먹은 게 아닌데 응급이 나오면 병원에 한 번 더 가는 것으로 끝나지만,
 # 먹은 것을 놓치면 위험합니다)
 _QTY = r"(?:(?:[0-9]+|한|두|세|네|반|몇|하나|둘|셋|여러)\s*(?:알|개비|개|모금|조각|입|잔|봉지|통|캔|숟가락)?)"
-_ADV = r"(?:(?:벌써|이미|좀|조금|많이|다|방금|아까|몰래|결국|혼자|실수로)\s*){0,3}"
-_ATE = r"(먹었|먹였|먹어\s*버렸|먹고|먹어서|먹은\s*뒤|삼켰|삼킨|핥았|마셨|씹었|주워\s*먹)"
+_ADV = r"(?:(?:벌써|이미|좀|조금|많이|다|방금|아까|몰래|결국|혼자|실수로|아마|전부|거의)\s*){0,3}"
+_ATE = (r"(먹었|먹였|먹어\s*버렸|먹고|먹어서|먹은\s*뒤|먹은\s*(?:것|거)\s*같|삼켰|삼킨|핥았|핥아\s*먹"
+        r"|마셨|씹었|주워\s*먹)")
 _REFER_ATE_RE = re.compile(
     r"(?:(?:(?:아까|위에서|방금)?\s*(?:말한|말씀드린|물어본|얘기한)\s*(?:거|것)|그거|그걸|그것을|그것|그게"
     r"|^\s*(?:네|넵|예|응)(?![가-힣])[,.!\s]*)"
     r"\s*(?:을|를|이|가|도)?\s*" + _ADV + _QTY + r"?\s*(?:을|를|이나|정도|쯤)?\s*"
-    r"|^\s*)" + _ADV + _ATE)
+    r"|^\s*" + _ADV + _QTY + r"?\s*(?:을|를|이나|정도|쯤)?\s*)" + _ADV + _ATE)
+# 답의 첫머리 주어는 떼고 봅니다. 예: '콩이가 먹었어요', '우리 애가 한 조각 먹었어요'
+_SUBJECT_RE = r"^\s*(?:우리\s*)?(?:{name}|애|아이|강아지|얘|걔)(?:가|이|는|도)?\s+"
+# 먹었다는 말 뒤에 이런 말이 오면 먹지 않은 것입니다. 예: '먹었냐고요? 아니요', '삼켰을까 봐 걱정했는데 아니었어요'
+# 앞에 오는 '아니요'('아니요, 이미 먹었어요')는 보지 않습니다.
+_ATE_DENIED_AFTER_RE = re.compile(r"아니요|아뇨|아니에요|아니었|안\s*먹었|안\s*먹였|않았|까\s*봐|는지는?\s*모르")
+# 대화를 마무리하는 말. 이 턴을 지나서는 더 앞의 음식을 찾지 않습니다.
+_CLOSING_RE = re.compile(r"감사|고맙|고마워|알겠|알았어")
 # '그거 먹고 싶어해요', '그거 먹고 나면 어떻게 돼요?', '그거 먹어서 생기는 증상이 뭐예요?'는 묻는 말입니다.
 _ATE_THEN = ("먹고", "먹어서", "먹은 뒤", "먹은뒤")
 _ASK_AFTER_RE = re.compile(r"^\s*(?:싶|나면|난\s*다음|난\s*뒤)")
@@ -114,7 +122,11 @@ _AGAIN_RE = re.compile(r"(?:또|계속|지금도|아직도|오늘도|다시)\s*(
 _NOT_AGAIN_AFTER_RE = re.compile(r"[가-힣]{0,2}?(?:면|도|더라도)(?![가-힣])|[은는]?\s*(?:없|아니|않|안\s)"
                                  r"|요?\s*[?？]\s*$")
 # 같은 방에서 증상을 새로 세는 말. 없고 몇 시간 안이면 같은 일을 이어 설명한 것으로 보고 반복 규칙에 다시 세지 않습니다.
-_NEW_EVENT_RE = re.compile(r"또|다시|재발|한\s*번\s*더|(?:오늘|아침|점심|저녁|밤|새벽)(?:에)?도")
+# '오늘도·아침에도'는 바로 뒤(두 낱말 안)에 증상 말이 올 때만 봅니다. ('저녁도 잘 먹었어요'는 아님)
+# '또한'의 '또'는 보지 않습니다.
+_NEW_EVENT_RE = re.compile(r"또(?!한)|다시|재발|한\s*번\s*더"
+                           r"|(?:오늘|아침|점심|저녁|밤|새벽)(?:에)?도\s*(?:[가-힣]+\s+){0,2}?"
+                           r"(?:토|구토|설사|기침|경련|발작|그래|그랬|그러|쌌|싸|게워|헐떡|긁|핥|절)")
 SAME_EVENT_WINDOW = timedelta(hours=6)
 AGAIN_WINDOW = timedelta(days=3)
 REFER_LOOKBACK_TURNS = 3
@@ -172,22 +184,31 @@ def follow_up_emergency(message: str, history: list, dog_name: str, now: datetim
     source = again_source(message, history, now)
     if source and (rule := rules.rule_by_name(source.rule)) and rule.name not in rules.INGESTION_RULES:
         return rule
-    if not refers_to_eating(message):
+    if not refers_to_eating(message, dog_name):
         return None
     # 최근 몇 턴(3일 안)에서 먹은 것을 찾습니다. 중간에 '몇 개까지 괜찮아요?' 같은 질문이 끼어도 됩니다.
-    for t in list(reversed(history))[:REFER_LOOKBACK_TURNS]:
+    # 하지만 중간 턴이 다른 증상 이야기이거나('사료를 바꿨는데 설사해요') 대화를 마무리한 말이면('감사합니다')
+    # 그보다 앞은 다른 이야기로 보고 찾지 않습니다.
+    for i, t in enumerate(list(reversed(history))[:REFER_LOOKBACK_TURNS]):
         if now - t.created_at > AGAIN_WINDOW:
             break
         for rule, word in rules.emergency_words(t.message, dog_name):
             if rule.name in rules.INGESTION_RULES and not _denied_in(t.message, word):
                 return rule
+        if t.symptoms or _CLOSING_RE.search(t.message):
+            break
     return None
 
 
-def refers_to_eating(message: str) -> bool:
-    """'그거 먹었어요'처럼 앞에서 말한 것을 먹었다는 말이면 True. '그거 먹고 싶어해요' 같은 물음은 False."""
+def refers_to_eating(message: str, dog_name: str = "") -> bool:
+    """'그거 먹었어요'처럼 앞에서 말한 것을 먹었다는 말이면 True.
+
+    '그거 먹고 싶어해요' 같은 물음, '먹었냐고요? 아니요' 같은 부정은 False.
+    """
+    name = re.escape(dog_name.strip()) if dog_name.strip() else "(?!)"
+    message = re.sub(_SUBJECT_RE.format(name=name), "", message, count=1)
     m = _REFER_ATE_RE.search(message)
-    if not m:
+    if not m or _ATE_DENIED_AFTER_RE.search(message[m.end():]):
         return False
     if m.group(1).replace(" ", "") in {x.replace(" ", "") for x in _ATE_THEN}:
         if _ASK_AFTER_RE.match(message[m.end():]) or _QUESTION_END_RE.search(message):

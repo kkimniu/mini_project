@@ -567,3 +567,44 @@ def test_ate_it_looks_back_a_few_turns(services):
 def test_asking_about_eating_goes_to_ai(services, first, second):
     """먹고 싶어하거나 먹으면 어떻게 되는지 묻는 말은 응급 규칙에 걸지 않습니다. (10차 점검)"""
     assert _room(services, first, second).rule is None
+
+
+@pytest.mark.parametrize("message", [
+    "한 조각 먹었어요", "반 개 먹었어요", "두 알 먹었어요", "먹은 것 같아요", "아까 먹은 거 같아요",
+    "콩이가 먹었어요", "우리 애가 먹었어요", "핥아 먹었어요", "아마 먹었을 거예요", "몇 개 주워 먹었어요",
+])
+def test_ate_answer_with_amount_or_subject_is_emergency(services, message):
+    """'얼마나 먹었나요?'에 흔히 하는 답(수량, 이름으로 시작)도 앞에서 물어본 음식을 먹은 것으로 봅니다. (11차 점검)"""
+    out = _room(services, "초콜릿 먹으면 위험해요?", message)
+    assert out.level == "응급" and out.rule == "초콜릿 섭취"
+
+
+@pytest.mark.parametrize("messages", [
+    ["포도 먹으면 위험해요?", "사료를 바꿨는데 설사해요", "먹고 나서 설사를 해요"],
+    ["양파 들어간 음식 주면 안 되죠?", "네 알겠어요 감사합니다", "그럼 사과는요?", "먹고 좋아했어요"],
+    ["초콜릿 먹으면 위험해요?", "먹었냐고요? 아니요"],
+    ["초콜릿 먹으면 위험해요?", "먹었는지는 모르겠어요 아니요 안 먹었어요"],
+    ["포도 먹여도 돼요?", "삼켰을까봐 걱정했는데 아니었어요"],
+])
+def test_old_or_denied_food_is_not_emergency(services, messages):
+    """다른 이야기로 넘어갔거나 먹지 않았다고 한 음식으로 응급을 내지 않습니다. (11차 점검)"""
+    assert _chat(services, messages).rule is None
+
+
+def test_unrelated_time_words_do_not_count_as_new_event(services):
+    """'저녁도 잘 먹었어요', '아침에도 산책은 했어요', '또한'은 새로 토한 것이 아닙니다. (11차 점검)"""
+    out = _chat(services, ["어제 저녁에 한 번 토했어요", "토한 뒤로 저녁도 잘 먹었어요",
+                           "토한 건 노란 물이었고 아침에도 산책은 했어요"], [timedelta(minutes=3)] * 3)
+    assert out.level == "관찰"
+    out = _chat(services, ["토했어요", "또한 기침할 때 토해요", "토한 건 한 번이에요"], [timedelta(minutes=3)] * 3)
+    assert out.level == "관찰"
+
+
+def test_lasting_state_is_not_repeat(services):
+    """혹처럼 계속되는 상태는 3일 동안 세 번 물어도 반복 규칙으로 올리지 않습니다. (11차 점검)"""
+    services.agent = type(services.agent)("주의")
+    t = NOW
+    for msg in ["목에 혹이 있어요", "혹이 말랑말랑한데 괜찮을까요", "혹이 조금 커진 것 같아요"]:
+        t += timedelta(hours=20)
+        out = consult(ConsultIn(dog_id=1, message=msg), services, t)
+    assert out.symptoms == ["혹"] and out.level == "주의"
