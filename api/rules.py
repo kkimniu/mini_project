@@ -209,7 +209,7 @@ def apply_repeat_rule(
         if count >= REPEAT_THRESHOLD:
             new_level = raise_level(level)
             if new_level == level:
-                return level, f"반복 규칙: 최근 3일 동안 {symptom} {count}번"
+                return level, f"반복 규칙: 최근 3일 동안 '{symptom}' 증상이 {count}번 있었습니다. 이미 응급이라 응급도는 그대로입니다."
             return new_level, (
                 f"반복 규칙: 최근 3일 동안 {symptom} {count}번이라 "
                 f"응급도를 {level}에서 {new_level}(으)로 올렸습니다."

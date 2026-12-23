@@ -36,7 +36,8 @@ def test_repeat_rule_ignores_old_and_other_symptoms():
 def test_repeat_rule_keeps_emergency():
     recent = [(NOW - timedelta(hours=1), ["구토"])] * 2
     level, reason = rules.apply_repeat_rule("응급", ["구토"], recent, NOW)
-    assert level == "응급" and reason
+    assert level == "응급" and reason == ("반복 규칙: 최근 3일 동안 '구토' 증상이 3번 있었습니다. "
+                                         "이미 응급이라 응급도는 그대로입니다.")
 
 
 # --- 오탐·누락 점검 ---
