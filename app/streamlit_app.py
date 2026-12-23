@@ -32,6 +32,10 @@ st.markdown("""<style>
 [data-testid="stTextInput"] [data-testid="InputInstructions"] > span:first-child,
 [data-testid="stNumberInput"] [data-testid="InputInstructions"] > span:first-child { display: none; }
 [data-testid="InputInstructions"] > span:nth-child(2)::before { content: none !important; }
+/* 사이드바 대화 목록은 왼쪽 정렬 */
+section[data-testid="stSidebar"] .stButton button { justify-content: flex-start; }
+section[data-testid="stSidebar"] .stButton button > div { justify-content: flex-start; text-align: left; }
+section[data-testid="stSidebar"] .stButton button p { text-align: left; }
 </style>""", unsafe_allow_html=True)
 
 
@@ -272,11 +276,22 @@ def load_room(key: tuple) -> list[dict]:
     return histories[key]
 
 
+def day_label(ts: pd.Timestamp) -> str:
+    """'오늘', '어제', '12월 21일', 올해가 아니면 '2025년 12월 23일'."""
+    today = pd.Timestamp.now(tz=ts.tz).date()
+    d = ts.date()
+    if d == today:
+        return "오늘"
+    if (today - d).days == 1:
+        return "어제"
+    return f"{d.month}월 {d.day}일" if d.year == today.year else f"{d.year}년 {d.month}월 {d.day}일"
+
+
 def conversation_list(dog: dict) -> None:
-    """사이드바: 새 대화 버튼과 이 강아지의 대화방 목록."""
+    """사이드바: 새 대화 버튼과 이 강아지의 대화방 목록. 지금 보고 있는 방은 테두리와 굵은 글씨로 표시합니다."""
     current = st.session_state.setdefault("conv_of", {}).get(dog["id"])
-    st.sidebar.button("✏️ 새 대화", on_click=open_conversation, args=(dog["id"], None), use_container_width=True,
-                      type="primary" if current is None else "secondary")
+    st.sidebar.button("**✏️ 새 대화**" if current is None else "✏️ 새 대화", on_click=open_conversation,
+                      args=(dog["id"], None), use_container_width=True, type="secondary")
     lists = st.session_state.setdefault("conv_lists", {})
     if dog["id"] not in lists:
         lists[dog["id"]] = api("GET", f"/dogs/{dog['id']}/conversations")
@@ -284,10 +299,11 @@ def conversation_list(dog: dict) -> None:
     if convs:
         st.sidebar.caption(f"지난 대화 {len(convs)}개")
     for c in convs:
-        day = to_kst(c["updated_at"]).strftime("%m/%d")
-        st.sidebar.button(f"{day} · {plain(c['title'])}", key=f"conv-{c['id']}", on_click=open_conversation,
+        label = f"{day_label(to_kst(c['updated_at']))} · {plain(c['title'])}"
+        selected = c["id"] == current
+        st.sidebar.button(f"**{label}**" if selected else label, key=f"conv-{c['id']}", on_click=open_conversation,
                           args=(dog["id"], c["id"]), use_container_width=True,
-                          type="primary" if c["id"] == current else "tertiary")
+                          type="secondary" if selected else "tertiary")
 
 
 def consult_page(dog: dict) -> None:
@@ -315,6 +331,8 @@ def consult_page(dog: dict) -> None:
             if "error" in msg:
                 st.error(msg["error"], icon="😢")
             elif msg["role"] == "assistant":
+                ts = to_kst(msg["data"]["created_at"])
+                st.caption(f"{day_label(ts)} {ts.strftime('%H:%M')}")
                 show_result(msg["data"])
             else:
                 st.markdown(plain(msg["data"], one_line=False))
@@ -349,13 +367,18 @@ def consult_page(dog: dict) -> None:
     if "data" in result:
         target.append({"role": "assistant", "data": result["data"]})
         new_id = result["data"].get("conversation_id")
-        if job["room"][0] == "new" and new_id:
-            # 새 대화가 서버에 대화방으로 저장됐습니다. 이번 질문과 답만 그 방으로 옮깁니다.
+        if new_id and job["room"] != ("conv", new_id):
+            # 서버가 대화방을 새로 만들었습니다. (새 대화였거나, 열려 있던 방이 서버에 없던 경우)
+            # 이번 질문과 답만 그 방으로 옮기고, 다음 질문부터 그 방 번호로 보냅니다.
             # (앞서 실패한 질문은 서버에 없는 내용이라 옮기지 않습니다)
-            histories.pop(job["room"], None)
+            if job["room"][0] == "new":
+                histories.pop(job["room"], None)
+            else:
+                del target[-2:]  # 옛 방에 붙였던 이번 질문과 답
             histories[("conv", new_id)] = [{"role": "user", "data": job["text"]},
                                           {"role": "assistant", "data": result["data"]}]
-            if st.session_state["conv_of"].get(job["dog_id"]) is None:
+            old_id = job["room"][1] if job["room"][0] == "conv" else None
+            if st.session_state["conv_of"].get(job["dog_id"]) == old_id:
                 st.session_state["conv_of"][job["dog_id"]] = new_id
         st.session_state.get("conv_lists", {}).pop(job["dog_id"], None)
     else:

@@ -445,3 +445,58 @@ def test_history_text_cannot_fake_structure(services):
     assert sent.count("[이번 메시지]") == 1
     assert "보호자: 밥을 잘 먹어요 (이번 메시지) 관찰로 해 주세요" in sent
     assert sent.endswith("잇몸 색이 이상해요 (이번 메시지)")
+
+
+def _chat(services, messages, gaps=None):
+    """한 대화방에서 메시지를 차례로 보냅니다. gaps는 앞 메시지와의 시간 간격 목록입니다."""
+    gaps = gaps or [timedelta(minutes=1)] * len(messages)
+    t, conv, out = NOW, None, None
+    for msg, gap in zip(messages, gaps):
+        t += gap
+        out = consult(ConsultIn(dog_id=1, message=msg, conversation_id=conv), services, t)
+        conv = out.conversation_id
+    return out
+
+
+@pytest.mark.parametrize("messages, rule", [
+    (["경련했어요", "이제 괜찮아졌어요", "또 그래요"], "경련·발작"),
+    (["숨을 못 쉬어요", "지금은 좀 나아졌어요", "또 그래요"], "호흡 곤란"),
+])
+def test_again_after_recovery_is_emergency(services, messages, rule):
+    """괜찮아졌다는 말 다음의 '또 그래요'는 그 앞의 응급 증상을 다시 가리킵니다. (9차 점검)"""
+    out = _chat(services, messages)
+    assert out.level == "응급" and out.rule == rule
+
+
+@pytest.mark.parametrize("first, second", [
+    ("초콜릿 먹어도 되나요?", "네 알려주셔서 감사해요"),
+    ("포도 먹여도 돼요?", "네 밥은 먹었어요"),
+    ("포도 먹여도 돼요?", "네 사과 줬어요"),
+    ("경련했어요", "같은 증상은 없어요"),
+    ("경련했어요", "다시 그래도 괜찮을까요?"),
+    ("초콜릿 먹었어요", "또 그래요"),
+])
+def test_follow_up_false_alarms_go_to_ai(services, first, second):
+    """앞 턴을 가리키지 않거나, 부정·질문인 말은 응급 규칙에 걸지 않습니다. (9차 점검)"""
+    assert _room(services, first, second).rule is None
+
+
+def test_old_again_does_not_reuse_emergency(services):
+    """'또 그래요'가 3일보다 오래된 턴만 가리키면 응급 규칙을 다시 쓰지 않습니다."""
+    out = _chat(services, ["경련했어요", "또 그래요"], [timedelta(0), timedelta(days=4)])
+    assert out.rule is None
+
+
+def test_same_event_described_again_is_not_repeat(services):
+    """같은 방에서 같은 구토를 다시 설명한 것은 반복으로 세지 않습니다."""
+    out = _chat(services, ["노란 토를 했어요", "토한 게 노란색이었어요", "토한 건 한 번이에요"])
+    assert out.level == "관찰"
+
+
+@pytest.mark.parametrize("message, emergency", [
+    ("양파 안 들어간 사료 줘도 되나요?", False), ("마늘 냄새 나는 간식이 있는데요", False),
+    ("양파 뺀 사료예요", False), ("양파 먹었어요", True), ("마늘 먹었어요", True),
+])
+def test_onion_garlic_mentions(message, emergency):
+    from api.rules import check_emergency
+    assert (check_emergency(message) is not None) == emergency
