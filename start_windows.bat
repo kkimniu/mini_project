@@ -31,7 +31,24 @@ if not exist ".venv\Scripts\python.exe" (
 )
 
 start "병원갈까 AI 서버" cmd /k ".venv\Scripts\python.exe -m uvicorn api.main:app"
-ping -n 4 127.0.0.1 > nul
+
+rem AI 서버가 응답할 때까지 1초마다 확인합니다. 화면이 먼저 뜨면 '연결하지 못했습니다'가 나오기 때문입니다.
+echo AI 서버가 켜질 때까지 기다립니다...
+set /a TRIES=0
+:wait_api
+curl.exe -sf -o nul -m 2 http://127.0.0.1:8000/health
+if not errorlevel 1 goto api_ready
+set /a TRIES+=1
+if %TRIES% geq 60 (
+    echo 60초가 지나도 AI 서버가 응답하지 않습니다. "병원갈까 AI 서버" 창의 오류를 확인해 주세요.
+    pause
+    exit /b 1
+)
+ping -n 2 127.0.0.1 > nul
+goto wait_api
+:api_ready
+echo AI 서버 켜짐
+
 start "병원갈까 화면" cmd /k ".venv\Scripts\python.exe -m streamlit run app/streamlit_app.py"
 
 echo.
