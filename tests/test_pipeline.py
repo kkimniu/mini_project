@@ -137,3 +137,29 @@ def test_emergency_puts_house_call_hospital_last(services, repo):
     repo.add_hospital("24시동물병원", "서울 강남구", None, 37.5100, 127.0400)
     out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="강남역"), services, NOW)
     assert [h.name for h in out.hospitals] == ["24시동물병원", "가까운동물병원", "출장진료전문동물병원"]
+
+
+def test_hospital_kind_checks():
+    from api.pipeline import cat_only, specialty_only
+    assert cat_only("하이디고양이병원") and cat_only("캣덴탈 고양이 치과병원")
+    assert not cat_only("로얄 도그앤캣 메디컬센터") and not cat_only("강아지고양이동물병원")
+    assert not cat_only("퍼피캣 동물병원") and not cat_only("캣츠앤독스 동물병원")
+    assert not specialty_only("온솔 양한방 동물병원") and not specialty_only("양·한방 전문 힘찬동물병원")
+    assert specialty_only("태일동물치과병원") and specialty_only("마포아이뷰 안과동물병원")
+    assert specialty_only("더베이스 동물피부과병원") and specialty_only("놀로동물행동클리닉")
+    assert not specialty_only("도곡동행동물병원")  # '행동' 글자가 우연히 들어감
+    assert not specialty_only("동물병원 산책: 내과/외과/재활센터") and not specialty_only("24시 안과동물병원")
+
+
+def test_emergency_puts_cat_and_specialty_hospitals_down(services, repo):
+    repo.add_hospital("하이디고양이병원", "서울 강남구", None, 37.4980, 127.0277)  # 가장 가까움
+    repo.add_hospital("태일동물치과병원", "서울 강남구", None, 37.4981, 127.0278)
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="강남역"), services, NOW)
+    assert [h.name for h in out.hospitals] == ["가까운동물병원", "태일동물치과병원", "하이디고양이병원"]  # 강아지를 못 보는 고양이 전용이 맨 아래
+
+
+def test_shows_five_hospitals_even_after_moving_some_down(services, repo):
+    for i in range(6):
+        repo.add_hospital(f"고양이병원{i}", "서울 강남구", None, 37.4980, 127.0277)
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="강남역"), services, NOW)
+    assert len(out.hospitals) == 5 and out.hospitals[0].name == "가까운동물병원"
