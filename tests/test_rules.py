@@ -353,3 +353,45 @@ def test_other_animal_name_never_hides_emergency(text, rule):
 ])
 def test_round4_symptoms(text, expected):
     assert rules.extract_symptoms(text) == expected
+
+
+@pytest.mark.parametrize("text", [
+    # 수량·부사가 끼거나 '삼킴·줬어요'로 쓴 경우 (6차 점검)
+    "타이레놀 두알 먹었어요", "진통제 2알 먹었어", "건전지 하나 삼켰어요", "담배 한개비 먹었어",
+    "술을 한 모금 마셨어요", "세제를 조금 핥았어요", "진통제 삼킴", "알약을 삼킨 것 같아요",
+    "강아지한테 타이레놀 줬어요", "맥주 줬어요", "타이레놀 반알 먹였어요",
+    # 먹어도 되는 줄 알고 이미 준 경우
+    "포도 먹어도 되는 줄 알고 줬어요", "초콜릿 먹으면 안 되는 거 알지만 한 조각 먹었어요",
+    # 다른 표현
+    "일어나질 못해요", "불러도 반응이 없어", "피섞인 토를 해요", "토사물에 피가 있어요",
+    "오토바이에 치였어", "차에 부딪혔어요", "2층에서 떨어졌어요", "베란다에서 떨어졌어요",
+    "헛구역질을 계속해요", "배가 부어올랐어요", "샤인머스캣 먹었어요", "거봉 먹었어요",
+    "쪼꼬렛 먹었어", "초코 케이크 먹었어",
+    # 확신이 없거나 뒤에 다른 일이 오면 응급 쪽으로 둠
+    "경련은 아닌 것 같아요", "혈변은 아니지만 피가 나요", "소독용 알코올을 마셨어요", "경련약 먹었는데 또 경련해요",
+])
+def test_round6_emergencies_are_caught(text):
+    assert rules.check_emergency(text) is not None
+
+
+@pytest.mark.parametrize("text", [
+    "초콜릿 푸들이에요", "코코아색 털이에요", "무농약 사과 줬어요", "농약 안 친 채소 줬어요",
+    "락스로 바닥 청소했어요", "알코올 솜으로 닦았어요", "항경련제 먹고 있어요", "경련 약 먹고 있어요",
+    "발작 예방약 먹여요", "기절할 만큼 놀랐어요", "경련 걱정돼요", "발작할까봐 걱정이에요",
+    "혈변은 아니고 설사만 해요", "피똥은 아니에요", "경련하는 건 아니고 떨기만 해요",
+    "경련 증상은 없어요", "초콜릿 먹은 적 없어요", "초콜릿 먹은건 아니에요", "타이레놀 줘도 돼요?",
+])
+def test_round6_not_emergencies(text):
+    assert rules.check_emergency(text) is None
+
+
+def test_choco_name_is_not_chocolate_food():
+    """데모 강아지 이름 '초코'와 겹치는 말은 넣지 않았습니다."""
+    assert rules.check_emergency("초코 바닥에서 자요", "초코") is None
+    assert rules.check_emergency("초코 우유 먹었어요", "초코") is None
+    assert rules.check_emergency("초코가 초코케이크 먹었어요", "초코") is not None
+
+
+@pytest.mark.parametrize("text", ["구토는 아닌 것 같아요", "설사는 아닌 것 같아요", "기침 아냐"])
+def test_symptom_not_recorded_when_denied(text):
+    assert rules.extract_symptoms(text) == []
