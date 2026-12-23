@@ -90,7 +90,8 @@ def test_conversation_api(services):
         assert [t["message"] for t in turns] == ["노란 토를 했어요", "그럼 밥은요?"]
         assert c.get("/dogs/99/conversations").status_code == 404
         assert c.get("/conversations/999/turns").status_code == 404
-        bad = c.post("/consult", json={"dog_id": 1, "message": "또 토했어요", "conversation_id": 999})
-        assert bad.status_code == 404 and "대화를 찾을 수 없습니다" in bad.json()["detail"]
+        moved = c.post("/consult", json={"dog_id": 1, "message": "또 토했어요", "conversation_id": 999})
+        assert moved.status_code == 200 and moved.json()["conversation_id"] not in (cid, 999)
+        assert "새 대화로 시작했습니다" in moved.json()["notice"]
     finally:
         app.dependency_overrides.clear()

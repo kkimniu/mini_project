@@ -255,6 +255,33 @@ def check_emergency(text: str, dog_name: str | None = None) -> EmergencyRule | N
     return None
 
 
+_VERB_TAIL_RE = re.compile(r"(?:을|를|이|가|은|는|도|에|에서|한테|에게)?(?:잘|좀|제대로|계속|조금|많이|살짝|거의|전혀|아예|도저히)?"
+                           r"(?:먹|마시|마셨|마셔|핥|삼키|삼켰|삼켜|삼킴|삼킨|씹|깨물|줬|주었)$")
+
+
+def emergency_words(text: str, dog_name: str | None = None) -> list[str]:
+    """글에 나온 응급 단어(초콜릿, 타이레놀 등)를 돌려줍니다. 부정·가정이어도 꺼냅니다.
+
+    대화방에서 '방금 그거 먹었어요'처럼 앞 질문을 가리킬 때, 앞 질문의 단어를 이번 메시지에 붙여 다시 확인하는 데 씁니다.
+    """
+    pos = [i for i, c in enumerate(text) if not _SKIP_CHARS.match(c)]
+    norm = "".join(text[i] for i in pos)
+    name = _normalize(dog_name or "")
+    spans = _name_spans(text, name, pos) if name else []
+    for word in EMERGENCY_IGNORE:
+        norm = norm.replace(word, "#" * len(word))
+    found = []
+    for _rule, pattern in _EMERGENCY_RE:
+        for m in pattern.finditer(norm):
+            if not any(s <= m.start() and m.end() <= e for s, e in spans):
+                found.append(_VERB_TAIL_RE.sub("", m.group()) or m.group())
+    return list(dict.fromkeys(found))
+
+
+def rule_by_name(name: str | None) -> EmergencyRule | None:
+    return next((r for r in EMERGENCY_RULES if r.name == name), None)
+
+
 # '문을 자꾸 긁어요', '바닥을 계속 핥아요'처럼 물건을 긁거나 핥는 것은 가려움이 아닙니다.
 _THING_BEFORE_RE = re.compile(r"(?:문|바닥|이불|벽|땅|소파|방석|그릇|장난감|매트|쿠션|카펫)(?:을|를)?$")
 # '약을 안 먹어요', '영양제를 안 먹어요'는 식욕 부진이 아닙니다.

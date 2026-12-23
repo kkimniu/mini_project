@@ -206,3 +206,74 @@ def test_record_opens_its_conversation(monkeypatch):
     at.run()
     assert at.session_state["page"] == "증상 상담" and loaded == [5]
     assert [m.markdown[0].value for m in at.chat_message if m.name == "user"] == ["노란 토를 했어요", "그럼 밥은요?"]
+
+
+def test_new_chat_clears_failed_question(monkeypatch):
+    """새 대화에서 실패한 질문은 '새 대화'를 누르면 지워지고, 다음 성공한 방에 섞이지 않습니다. (8차 점검)"""
+    calls = []
+
+    def fake(method, url, timeout=None, **kw):
+        path = httpx.URL(url).path
+        if path == "/dogs":
+            return Resp(200, [{"id": 1, "name": "콩이"}])
+        if path == "/consult":
+            calls.append(kw["json"]["message"])
+            if len(calls) == 1:
+                return Resp(503, {"detail": "잠시 쓸 수 없습니다."})
+            return Resp(200, _turn(kw["json"]["message"], 9))
+        return Resp(200, [])
+
+    monkeypatch.setattr(httpx, "request", fake)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    _send(at, "첫번째 실패")
+    _send(at, "두번째")
+    users = [m.markdown[0].value for m in at.chat_message if m.name == "user"]
+    assert users == ["두번째"]  # 성공한 방에는 이번 질문만
+    assert at.session_state["conv_of"][1] == 9
+
+
+def test_missing_room_goes_back_to_new_chat(monkeypatch):
+    """열려 있던 방이 서버에 없으면(404) 새 대화로 돌아가고 입력창이 다시 보입니다."""
+    convs = [{"id": 5, "dog_id": 1, "title": "없어진 방", "created_at": "2026-12-23T00:00:00Z",
+              "updated_at": "2026-12-23T00:00:00Z"}]
+
+    def fake(method, url, timeout=None, **kw):
+        path = httpx.URL(url).path
+        if path == "/dogs":
+            return Resp(200, [{"id": 1, "name": "콩이"}])
+        if path == "/dogs/1/conversations":
+            return Resp(200, convs)
+        if path == "/conversations/5/turns":
+            convs.clear()
+            return Resp(404, {"detail": "대화를 찾을 수 없습니다."})
+        return Resp(200, [])
+
+    monkeypatch.setattr(httpx, "request", fake)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    next(b for b in at.sidebar.button if "없어진 방" in b.label).click()
+    at.run()
+    assert at.session_state["conv_of"][1] is None
+    assert len(at.chat_input) == 1
+    assert any("새 대화로 열었습니다" in s.value for s in at.success)
+    assert not any("없어진 방" in b.label for b in at.sidebar.button)
+
+
+def test_new_chat_button_clears_failed_message(monkeypatch):
+    def fake(method, url, timeout=None, **kw):
+        path = httpx.URL(url).path
+        if path == "/dogs":
+            return Resp(200, [{"id": 1, "name": "콩이"}])
+        if path == "/consult":
+            return Resp(503, {"detail": "잠시 쓸 수 없습니다."})
+        return Resp(200, [])
+
+    monkeypatch.setattr(httpx, "request", fake)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    _send(at, "첫번째 실패")
+    assert len(at.chat_message) == 2
+    at.sidebar.button[0].click()  # ✏️ 새 대화
+    at.run()
+    assert len(at.chat_message) == 0

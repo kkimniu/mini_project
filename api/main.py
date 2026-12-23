@@ -17,7 +17,7 @@ from .config import get_settings
 from .db import MemoryRepository, PostgresRepository
 from .hospitals import KakaoGeocoder
 from .models import ConsultIn, ConsultOut, Conversation, Dog, DogIn, Record
-from .pipeline import ConversationNotFound, DogNotFound, Services, consult
+from .pipeline import DogNotFound, Services, consult
 from .rag import BGEM3Embedder
 
 log = logging.getLogger("hospital_galkka")
@@ -180,7 +180,5 @@ def post_consult(req: ConsultIn, s: Services = Depends(get_services)) -> Consult
         return consult(req, s)
     except DogNotFound:
         raise HTTPException(404, "강아지를 찾을 수 없습니다.")
-    except ConversationNotFound:
-        raise HTTPException(404, "대화를 찾을 수 없습니다. 새 대화로 다시 시작해 주세요.")
     except AgentError as e:
         raise HTTPException(e.status_code, e.message)
