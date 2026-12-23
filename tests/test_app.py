@@ -130,3 +130,79 @@ def test_same_message_calls_server_each_time(monkeypatch):
                 break
         at.run()
     assert len(calls) == 2
+
+
+def _turn(message, conv_id, level="관찰"):
+    return {"id": 1, "dog_id": 1, "created_at": "2026-12-23T00:00:00Z", "message": message, "symptoms": [],
+            "level": level, "answer": "a", "reasons": [], "sources": [], "hospitals": [], "rule": None,
+            "disclaimer": "d", "notice": None, "location_label": None, "conversation_id": conv_id}
+
+
+def _send(at, text):
+    at.chat_input[0].set_value(text)
+    for _ in range(20):
+        at.run()
+        if "job" not in at.session_state:
+            break
+    at.run()
+
+
+def test_follow_up_goes_to_same_conversation(monkeypatch):
+    """새 대화의 첫 상담 뒤에는 같은 대화방 번호로 이어서 보냅니다. '새 대화'를 누르면 번호 없이 보냅니다."""
+    sent, convs = [], []
+
+    def fake(method, url, timeout=None, **kw):
+        path = httpx.URL(url).path
+        if path == "/dogs":
+            return Resp(200, [{"id": 1, "name": "콩이"}])
+        if path == "/consult":
+            sent.append(kw["json"])
+            if not convs:
+                convs.append({"id": 7, "dog_id": 1, "title": kw["json"]["message"],
+                              "created_at": "2026-12-23T00:00:00Z", "updated_at": "2026-12-23T00:00:00Z"})
+            return Resp(200, _turn(kw["json"]["message"], 7))
+        if path == "/dogs/1/conversations":
+            return Resp(200, convs)
+        return Resp(200, [])
+
+    monkeypatch.setattr(httpx, "request", fake)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    _send(at, "노란 토를 했어요")
+    _send(at, "그럼 밥은 언제 줘요?")
+    assert [s["conversation_id"] for s in sent] == [None, 7]
+    assert any(b.label.endswith("노란 토를 했어요") for b in at.sidebar.button)
+    assert len(at.chat_message) == 4  # 질문 2개 + 답 2개가 한 방에 보임
+
+    at.sidebar.button[0].click()  # ✏️ 새 대화
+    at.run()
+    assert len(at.chat_message) == 0
+    _send(at, "귀를 긁어요")
+    assert sent[-1]["conversation_id"] is None
+
+
+def test_record_opens_its_conversation(monkeypatch):
+    """증상 기록의 '이 대화 열기'를 누르면 상담 화면에서 그 대화를 불러옵니다."""
+    record = _turn("노란 토를 했어요", 5)
+    loaded = []
+
+    def fake(method, url, timeout=None, **kw):
+        path = httpx.URL(url).path
+        if path == "/dogs":
+            return Resp(200, [{"id": 1, "name": "콩이"}])
+        if path == "/dogs/1/records":
+            return Resp(200, [record])
+        if path == "/conversations/5/turns":
+            loaded.append(5)
+            return Resp(200, [record, _turn("그럼 밥은요?", 5)])
+        return Resp(200, [])
+
+    monkeypatch.setattr(httpx, "request", fake)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    at.sidebar.radio[0].set_value("증상 기록")
+    at.run()
+    next(b for b in at.button if b.label == "💬 이 대화 열기").click()
+    at.run()
+    assert at.session_state["page"] == "증상 상담" and loaded == [5]
+    assert [m.markdown[0].value for m in at.chat_message if m.name == "user"] == ["노란 토를 했어요", "그럼 밥은요?"]

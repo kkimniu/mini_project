@@ -18,8 +18,8 @@ import argparse
 import sys
 from datetime import datetime, timedelta, timezone
 
-from ..db import Repository
-from ..models import DogIn, Record
+from ..db import Repository, conversation_title
+from ..models import ConsultOut, DogIn, Record
 
 
 def seed(repo: Repository, now: datetime | None = None) -> dict[str, int]:
@@ -33,7 +33,9 @@ def seed(repo: Repository, now: datetime | None = None) -> dict[str, int]:
         (timedelta(days=1), "아침에 또 노란 토를 했어요."),
     )
     for ago, message in vomit_logs:
-        repo.save_record(Record(
+        # 기록마다 대화방을 하나씩 만들어, 증상 기록에서 '이 대화 열기'가 되게 합니다.
+        conv = repo.create_conversation(kongi.id, conversation_title(message), now - ago)
+        saved = repo.save_record(Record(
             dog_id=kongi.id,
             created_at=now - ago,
             message=message,
@@ -41,7 +43,9 @@ def seed(repo: Repository, now: datetime | None = None) -> dict[str, int]:
             level="관찰",
             answer="한 번뿐이고 기운이 있다면 집에서 지켜봐 주세요.",
             reasons=["데모 기록입니다."],
+            conversation_id=conv.id,
         ))
+        repo.add_turn(conv.id, ConsultOut(**saved.model_dump()))
 
     return {"dogs": 2, "records": len(vomit_logs)}
 

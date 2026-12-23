@@ -57,3 +57,14 @@ def test_connection_error_hides_password():
     out = subprocess.run([sys.executable, "-m", "api.scripts.seed_demo"], env=env,
                          capture_output=True, text=True, cwd=os.path.dirname(os.path.dirname(__file__)))
     assert out.returncode == 1 and "pw@" not in out.stderr and "Secr3t" not in out.stderr
+
+
+def test_seed_records_open_as_conversations():
+    """데모 기록마다 대화방이 있어 증상 기록에서 '이 대화 열기'가 됩니다."""
+    repo = MemoryRepository()
+    seed_demo.seed(repo, NOW)
+    kongi = next(d for d in repo.list_dogs() if d.name == "콩이")
+    records = repo.list_records(kongi.id)
+    assert len(repo.list_conversations(kongi.id)) == 2
+    for r in records:
+        assert [t.message for t in repo.list_turns(r.conversation_id)] == [r.message]

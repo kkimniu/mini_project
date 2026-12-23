@@ -301,3 +301,95 @@ def test_denied_symptoms_do_not_raise_level(services):
                 NOW - timedelta(days=days))
     out = consult(ConsultIn(dog_id=1, message="밥 잘 먹고 놀아요. 구토나 설사는 없어요"), services, NOW)
     assert out.level == "관찰" and out.symptoms == []
+
+
+# ---------- 대화방 (이어지는 대화) ----------
+
+def test_first_consult_creates_conversation_with_title(services, repo):
+    out = consult(ConsultIn(dog_id=1, message="노란 토를 했어요"), services, NOW)
+    assert out.conversation_id is not None
+    conv = repo.get_conversation(out.conversation_id)
+    assert conv.dog_id == 1 and conv.title == "노란 토를 했어요"
+    assert [t.message for t in repo.list_turns(conv.id)] == ["노란 토를 했어요"]
+    assert repo.list_records(1)[0].conversation_id == conv.id
+
+
+def test_follow_up_sends_earlier_turns_to_ai(services, repo):
+    first = consult(ConsultIn(dog_id=1, message="노란 토를 했어요"), services, NOW)
+    consult(ConsultIn(dog_id=1, message="그럼 밥은 언제 줘요?", conversation_id=first.conversation_id),
+            services, NOW + timedelta(minutes=5))
+    sent = services.agent.calls[-1]
+    assert sent.startswith("[같은 대화의 앞 내용]")
+    assert "보호자: 노란 토를 했어요" in sent and "도우미(관찰): 집에서 지켜봐 주세요." in sent
+    assert sent.endswith("[이번 메시지]\n그럼 밥은 언제 줘요?")
+    assert len(repo.list_turns(first.conversation_id)) == 2
+    assert len(repo.list_conversations(1)) == 1
+
+
+def test_new_conversation_does_not_see_other_rooms(services):
+    consult(ConsultIn(dog_id=1, message="노란 토를 했어요"), services, NOW)
+    consult(ConsultIn(dog_id=1, message="귀를 긁어요"), services, NOW + timedelta(minutes=5))
+    assert services.agent.calls[-1] == "귀를 긁어요"
+
+
+def test_question_only_is_kept_in_conversation_but_not_records(services, repo):
+    real = services.agent
+
+    def agent(m, tools):
+        r = real(m, tools)
+        r.question_only = True
+        return r
+
+    services.agent = agent
+    out = consult(ConsultIn(dog_id=1, message="포도 먹여도 되나요?"), services, NOW)
+    assert repo.list_records(1) == []
+    assert [t.message for t in repo.list_turns(out.conversation_id)] == ["포도 먹여도 되나요?"]
+
+
+def test_history_is_limited_and_answers_are_cut(services, repo):
+    from api.pipeline import HISTORY_ANSWER_CHARS, HISTORY_TURNS
+
+    first = consult(ConsultIn(dog_id=1, message="질문 0"), services, NOW)
+    for i in range(1, HISTORY_TURNS + 2):
+        consult(ConsultIn(dog_id=1, message=f"질문 {i}", conversation_id=first.conversation_id),
+                services, NOW + timedelta(minutes=i))
+    sent = services.agent.calls[-1]
+    assert sent.count("보호자: ") == HISTORY_TURNS and "보호자: 질문 0\n" not in sent
+
+    from api.models import ConsultOut
+    from api.pipeline import with_history
+    long = ConsultOut(dog_id=1, created_at=NOW, message="m", level="관찰", answer="가" * 1000)
+    assert f"도우미(관찰): {'가' * HISTORY_ANSWER_CHARS}…" in with_history("x", [long])
+
+
+def test_emergency_rule_uses_only_this_message(services, repo):
+    """앞 대화에 응급 키워드가 있어도 이번 메시지가 응급이 아니면 응급 규칙이 걸리지 않습니다."""
+    first = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요"), services, NOW)
+    assert first.rule == "초콜릿 섭취"
+    out = consult(ConsultIn(dog_id=1, message="병원 다녀왔는데 지금은 괜찮아요", conversation_id=first.conversation_id),
+                  services, NOW + timedelta(hours=3))
+    assert out.rule is None and "초콜릿을 먹었어요" in services.agent.calls[-1]
+
+
+@pytest.mark.parametrize("conv_id", [999, "other"])
+def test_wrong_conversation_is_rejected(services, repo, conv_id):
+    from api.models import DogIn
+    from api.pipeline import ConversationNotFound
+
+    if conv_id == "other":  # 다른 강아지의 대화방
+        other = repo.create_dog(DogIn(name="초코"))
+        conv_id = consult(ConsultIn(dog_id=other.id, message="노란 토를 했어요"), services, NOW).conversation_id
+    with pytest.raises(ConversationNotFound):
+        consult(ConsultIn(dog_id=1, message="또 토했어요", conversation_id=conv_id), services, NOW)
+
+
+def test_failed_consult_does_not_create_conversation(services, repo):
+    from api.agent import AgentError
+
+    def broken(m, tools):
+        raise AgentError("잠시 쓸 수 없습니다.")
+
+    services.agent = broken
+    with pytest.raises(AgentError):
+        consult(ConsultIn(dog_id=1, message="노란 토를 했어요"), services, NOW)
+    assert repo.list_conversations(1) == []
