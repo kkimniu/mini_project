@@ -123,7 +123,7 @@ def test_far_hospitals_when_none_within_5km(services):
     services.find_location = lambda q: {"lat": 37.65, "lon": 127.036, "label": q}
     out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="시골"), services, NOW)
     assert [h.name for h in out.hospitals] == ["가까운동물병원"]
-    assert "5km 안에는 동물병원이 없어" in out.notice and "16.68km" in out.notice
+    assert "5km 안에는 강아지를 볼 수 있는 동물병원이 없어" in out.notice and "16.68km" in out.notice
 
 
 def test_no_hospital_within_30km(services):
@@ -204,3 +204,27 @@ def test_same_doc_shows_once_in_sources(services):
                                               retrieved_docs={1: doc})
     out = consult(ConsultIn(dog_id=1, message="노란 토를 해요"), services, NOW)
     assert len(out.sources) == 1
+
+
+def test_widens_search_when_only_cat_hospital_is_near(services, repo):
+    repo.hospitals.clear()
+    repo.add_hospital("하이디고양이병원", "서울", None, 37.4980, 127.0277)  # 바로 옆
+    repo.add_hospital("행복동물병원", "서울", None, 37.5880, 127.0276)  # 약 10km
+    out = consult(ConsultIn(dog_id=1, message="초콜릿을 먹었어요", location="강남역"), services, NOW)
+    assert "행복동물병원" in [h.name for h in out.hospitals]
+    assert out.hospitals[0].name == "행복동물병원"
+
+
+def test_urgent_ai_answer_is_saved_even_if_marked_unrelated(services, repo):
+    real = services.agent
+
+    def agent(message, tools):
+        r = real(message, tools)
+        r.level, r.related = "응급", False
+        return r
+
+    services.agent = agent
+    out = consult(ConsultIn(dog_id=1, message="숨소리가 이상하고 축 처졌어요"), services, NOW)
+    assert out.id is not None and not any("관계없는" in r for r in out.reasons)
+    out = consult(ConsultIn(dog_id=1, message="고양이가 축 처졌어요"), services, NOW)
+    assert out.id is None  # 다른 동물 이야기는 남기지 않음

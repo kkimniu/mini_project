@@ -45,6 +45,11 @@ def specialty_only(name: str) -> bool:
     return any(w in name for w in SPECIALTY_WORDS) and not any(w in name for w in GENERAL_WORDS)
 
 
+def fits_dog(h, level: str) -> bool:
+    """이 응급도에서 강아지를 데려갈 수 있는 병원이면 True."""
+    return not cat_only(h.name) and not (level == "응급" and "출장" in h.name)
+
+
 def order_hospitals(hospitals: list, level: str) -> list:
     """응급도에 맞게 병원 순서를 바꿉니다. 같은 무리 안에서는 거리순을 유지합니다.
 
@@ -143,6 +148,11 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
 
     reasons.append(f"강아지 정보: {dog_summary(dog)}")
 
+    # AI가 '관계없음'이라 해도 응급·주의라고 판단했고 다른 동물 이야기가 아니면,
+    # 놓치지 않도록 이 강아지의 기록으로 남깁니다.
+    if not related and level in ("응급", "주의") and not rules.about_other_animal(req.message, dog.name):
+        related = True
+
     # 3. 반복 규칙 (관계없는 질문, 묻기만 한 질문에는 적용하지 않고 기록에도 남기지 않습니다)
     save = related and not question_only
     if save:
@@ -172,8 +182,10 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
                     location_label = place.get("label")
                     hospitals = search_hospitals(s.repo, place["lat"], place["lon"], NEAR_RADIUS_KM,
                                                  HOSPITALS_FETCHED)
-                    far = not hospitals
-                    if far:  # 5km 안에 없으면 30km까지 넓혀 찾습니다.
+                    # 5km 안에 강아지를 볼 수 있는 병원이 없으면 30km까지 넓혀 찾습니다.
+                    # (고양이 전용 병원, 응급일 때 출장 진료만 하는 곳은 세지 않습니다)
+                    far = not any(fits_dog(h, level) for h in hospitals)
+                    if far:
                         hospitals = search_hospitals(s.repo, place["lat"], place["lon"], FAR_RADIUS_KM,
                                                      HOSPITALS_FETCHED)
                     hospitals = order_hospitals(hospitals, level)
@@ -181,7 +193,7 @@ def consult(req: ConsultIn, s: Services, now: datetime | None = None) -> Consult
                         notice = f"반경 {FAR_RADIUS_KM:g}km 안에서 동물병원을 찾지 못했습니다. 가까운 동물병원에 전화로 문의해 주세요."
                     elif far:
                         nearest = min(h.distance_km for h in hospitals)
-                        notice = (f"{NEAR_RADIUS_KM:g}km 안에는 동물병원이 없어 더 먼 곳을 보여 드립니다. "
+                        notice = (f"{NEAR_RADIUS_KM:g}km 안에는 강아지를 볼 수 있는 동물병원이 없어 더 먼 곳을 보여 드립니다. "
                                   f"가장 가까운 곳까지 {nearest:g}km입니다. {HOSPITAL_NOTICE}")
                     else:
                         notice = HOSPITAL_NOTICE

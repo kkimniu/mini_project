@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from api import rules
 
 NOW = datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
@@ -238,3 +240,47 @@ def test_other_animal_goes_to_ai():
     assert rules.check_emergency("고양이랑 강아지가 같이 초콜릿을 먹었어요", "콩이").name == "초콜릿 섭취"
     assert rules.check_emergency("콩이가 고양이 간식이랑 초콜릿을 먹었어요", "콩이").name == "초콜릿 섭취"
     assert rules.check_emergency("초콜릿을 먹었어요", "콩이").name == "초콜릿 섭취"
+
+
+@pytest.mark.parametrize("text, name, rule", [
+    ("건포도가 든 빵을 먹었어요", "포도", "포도·건포도 섭취"),
+    ("청포도가 들어간 케이크를 먹었어요", "포도", "포도·건포도 섭취"),
+    ("적양파가 든 햄버거 먹었어요", "양파", "양파·마늘 섭취"),
+    ("산마늘가루 먹었어요", "마늘", "양파·마늘 섭취"),
+    ("포도를 먹었어요", "포도", "포도·건포도 섭취"),
+])
+def test_name_inside_other_word_is_kept(text, name, rule):
+    assert rules.check_emergency(text, name).name == rule
+
+
+@pytest.mark.parametrize("text, name", [
+    ("포도와 산책하다 다리를 절어요", "포도"), ("포도하고 놀았어요", "포도"),
+    ("우리 포도 설사해요", "포도"), ("포도도 토했어요", "포도"), ("포도만 설사해요", "포도"),
+    ("마늘이 기침해요", "마늘"), ("고양이가 초콜릿 먹었어요", "양이"),
+])
+def test_dog_name_is_not_food(text, name):
+    assert rules.check_emergency(text, name) is None
+
+
+@pytest.mark.parametrize("text, rule", [
+    ("고양이 사료 먹고 경련해요", "경련·발작"),
+    ("고양이 간식 먹더니 발작해요", "경련·발작"),
+    ("토끼 인형 삼키고 숨을 못 쉬어요", "호흡 곤란"),
+    ("고양이 쫓아가다 차에 치였어요", "사고·추락"),
+    ("우리 애가 고양이랑 놀다 쓰러졌어요", "의식 저하"),
+])
+def test_other_animal_word_alone_does_not_skip_rule(text, rule):
+    assert rules.check_emergency(text, "콩이").name == rule
+
+
+@pytest.mark.parametrize("text, symptom", [
+    ("계속토해요", "구토"), ("밥먹고토했어요", "구토"), ("게웠어요", "구토"),
+    ("기운 없어요", "무기력"), ("입맛 없어요", "식욕 부진"), ("긁어요", "가려움"), ("가렵대요", "가려움"),
+    ("기침이멈추지않아요", "기침"), ("구토가그치지않아요", "구토"), ("기침이 없어지지 않아요", "기침"),
+])
+def test_more_symptom_phrasings(text, symptom):
+    assert symptom in rules.extract_symptoms(text)
+
+
+def test_symptom_said_absent_with_jeungsang():
+    assert rules.extract_symptoms("구토 증상은 없는데 설사해요") == ["설사"]

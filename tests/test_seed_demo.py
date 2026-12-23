@@ -50,3 +50,10 @@ def test_seed_marks_only_demo_dogs():
     mine = repo.create_dog(DogIn(name="초코", breed="진돗개"))
     seed_demo.seed(repo, NOW)
     assert mine.id not in repo.demo_dog_ids and len(repo.demo_dog_ids) == 2
+
+
+def test_connection_error_hides_password():
+    env = {**os.environ, "DATABASE_URL": "postgresql://postgres:Secr3t@pw@127.0.0.1:59999/x"}
+    out = subprocess.run([sys.executable, "-m", "api.scripts.seed_demo"], env=env,
+                         capture_output=True, text=True, cwd=os.path.dirname(os.path.dirname(__file__)))
+    assert out.returncode == 1 and "pw@" not in out.stderr and "Secr3t" not in out.stderr
