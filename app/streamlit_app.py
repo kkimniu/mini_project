@@ -6,6 +6,8 @@ FastAPI 서버(uvicorn api.main:app)가 먼저 켜져 있어야 합니다.
 
 import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pandas as pd
@@ -113,9 +115,9 @@ def show_reasons(reasons: list[str], rule: str | None) -> None:
         st.warning(f"규칙으로 바로 판정했습니다: **{rule}**", icon="📌")
     for reason in reasons:
         if reason.startswith(RULE_PREFIXES):
-            st.warning(md(reason), icon="📌")
+            st.warning(plain(reason), icon="📌")
         else:
-            st.markdown(f"- {md(reason)}")
+            st.markdown(f"- {plain(reason)}")
 
 
 def show_sources(sources: list[dict]) -> None:
@@ -187,8 +189,14 @@ def register_form(first: bool) -> None:
             conditions=conditions.strip() or None))
         # 사이드바 위젯이 이미 그려진 뒤라 바로 바꾸면 오류가 납니다. 다음 실행 때 위젯보다 먼저 바꿉니다.
         st.session_state["next"] = {"dog_id": new["id"], "page": "증상 상담"}
-        st.session_state["flash"] = f"{new['name']}을(를) 등록했습니다. 증상을 상담해 보세요."
+        st.session_state["flash"] = f"{plain(new['name'])}을(를) 등록했습니다. 증상을 상담해 보세요."
         st.rerun()
+
+
+@st.cache_resource
+def consult_runner() -> ThreadPoolExecutor:
+    """화면을 다시 그려도 사라지지 않는 상담 작업 실행기입니다."""
+    return ThreadPoolExecutor(max_workers=2)
 
 
 def consult_page(dog: dict) -> None:
@@ -196,35 +204,49 @@ def consult_page(dog: dict) -> None:
     histories = st.session_state.setdefault("histories", {})
     history = histories.setdefault(dog["id"], [])
     if not history:
-        st.caption(f"{dog['name']}의 증상을 아래 입력창에 적어 주세요. 위치를 적으면 근처 병원도 찾아 드립니다.")
+        st.caption(f"{plain(dog['name'])}의 증상을 아래 입력창에 적어 주세요. 위치를 적으면 근처 병원도 찾아 드립니다.")
     for msg in history:
         with st.chat_message(msg["role"]):
-            if msg["role"] == "assistant":
+            if "error" in msg:
+                st.error(msg["error"], icon="😢")
+            elif msg["role"] == "assistant":
                 show_result(msg["data"])
             else:
                 st.markdown(plain(msg["data"], one_line=False))
 
-    text = st.chat_input(f"{dog['name']}의 증상을 적어 주세요", max_chars=2000)
-    if text and text.strip():
+    # 상담은 따로 도는 작업으로 보냅니다. 화면이 다시 그려져도(새 입력, 사이드바 클릭) 끊기지 않습니다.
+    # 상담이 끝날 때까지 입력창을 잠가 답이 사라지거나 겹치지 않게 합니다.
+    job = st.session_state.get("job")
+    text = st.chat_input(f"{dog['name']}의 증상을 적어 주세요", max_chars=2000, disabled=job is not None)
+    if text and text.strip() and job is None:
         history.append({"role": "user", "data": text})
-        with st.chat_message("user"):
-            st.markdown(plain(text, one_line=False))
-        with st.chat_message("assistant"):
-            try:
-                with st.spinner("상담 중입니다..."):
-                    result = call_api("POST", "/consult", json={
-                        "dog_id": dog["id"], "message": text, "location": location or None})
-            except ApiError as e:
-                # 어떤 이유로 실패하든 안전 안내를 붙입니다. (5xx 문구에 이미 있으면 다시 붙이지 않습니다)
-                msg = str(e) if URGENT_HINT in str(e) else f"{e}\n\n{URGENT_HINT}"
-                st.error(f"상담하지 못했습니다.\n\n{msg}", icon="😢")
-                return
-            show_result(result)
-        history.append({"role": "assistant", "data": result})
+        st.session_state["job"] = {"dog_id": dog["id"], "future": consult_runner().submit(
+            call_api, "POST", "/consult",
+            json={"dog_id": dog["id"], "message": text, "location": location or None})}
+        st.rerun()
+    if job is None:
+        return
+    if not job["future"].done():
+        if job["dog_id"] == dog["id"]:
+            with st.chat_message("assistant"):
+                st.markdown("⏳ 상담 중입니다...")
+        else:
+            st.info("다른 강아지의 상담이 끝나면 입력할 수 있습니다.")
+        time.sleep(0.5)
+        st.rerun()
+    target = histories.setdefault(job["dog_id"], [])
+    try:
+        target.append({"role": "assistant", "data": job["future"].result()})
+    except ApiError as e:
+        # 어떤 이유로 실패하든 안전 안내를 붙입니다. (5xx 문구에 이미 있으면 다시 붙이지 않습니다)
+        msg = str(e) if URGENT_HINT in str(e) else f"{e}\n\n{URGENT_HINT}"
+        target.append({"role": "assistant", "error": f"상담하지 못했습니다.\n\n{msg}"})
+    del st.session_state["job"]
+    st.rerun()
 
 
 def records_page(dog: dict) -> None:
-    st.subheader(f"{dog['name']}의 증상 기록")
+    st.subheader(f"{plain(dog['name'])}의 증상 기록")
     st.caption("병원에 가면 이 화면을 수의사에게 보여 주세요. 시간은 한국 시간입니다.")
     records = api("GET", f"/dogs/{dog['id']}/records", params={"limit": 1000})
     if not records:
@@ -262,7 +284,7 @@ def records_page(dog: dict) -> None:
             show_reasons(r["reasons"], r.get("rule"))
             show_sources(r["sources"])
             if r["hospitals"]:
-                st.caption("안내한 병원: " + ", ".join(h["name"] for h in r["hospitals"]))
+                st.caption("안내한 병원: " + ", ".join(plain(h["name"]) for h in r["hospitals"]))
 
 
 # ---------- 화면 ----------
@@ -285,7 +307,7 @@ dog_id = st.sidebar.selectbox("강아지", ids, key="dog_id",
                               format_func=lambda i: next(d["name"] for d in dogs if d["id"] == i))
 dog = next(d for d in dogs if d["id"] == dog_id)
 st.sidebar.caption(" · ".join(filter(None, [
-    dog.get("breed"), f"{dog['age_years']:g}살" if dog.get("age_years") is not None else None,
+    plain(dog["breed"]) if dog.get("breed") else None, f"{dog['age_years']:g}살" if dog.get("age_years") is not None else None,
     f"{dog['weight_kg']:g}kg" if dog.get("weight_kg") else None])))
 
 page = st.session_state["page"]
