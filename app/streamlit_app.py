@@ -276,6 +276,22 @@ def load_room(key: tuple) -> list[dict]:
     return histories[key]
 
 
+def dog_select_labels(dogs: list[dict]) -> dict[int, str]:
+    """강아지 선택칸에 보일 글자. 이름이 같으면 '콩이 (말티즈 · 74번)'처럼 견종과 번호를 붙입니다.
+
+    Streamlit 선택칸은 보이는 글자로 값을 주고받아서, 글자가 같으면 다른 강아지가 골라집니다.
+    """
+    names = [d["name"] for d in dogs]
+    labels = {}
+    for d in dogs:
+        if names.count(d["name"]) == 1:
+            labels[d["id"]] = d["name"]
+        else:
+            extra = " · ".join(filter(None, [d.get("breed"), f"{d['id']}번"]))
+            labels[d["id"]] = f"{d['name']} ({extra})"
+    return labels
+
+
 def day_label(ts: pd.Timestamp) -> str:
     """'오늘', '어제', '12월 21일', 올해가 아니면 '2025년 12월 23일'."""
     today = pd.Timestamp.now(tz=ts.tz).date()
@@ -451,8 +467,8 @@ st.sidebar.radio("메뉴", ["증상 상담", "증상 기록", "강아지 등록"
 ids = [d["id"] for d in dogs]
 if st.session_state.get("dog_id") not in ids:
     st.session_state["dog_id"] = ids[0]
-dog_id = st.sidebar.selectbox("강아지", ids, key="dog_id",
-                              format_func=lambda i: next(d["name"] for d in dogs if d["id"] == i))
+dog_labels = dog_select_labels(dogs)
+dog_id = st.sidebar.selectbox("강아지", ids, key="dog_id", format_func=dog_labels.get)
 dog = next(d for d in dogs if d["id"] == dog_id)
 st.sidebar.caption(" · ".join(filter(None, [
     plain(dog["breed"]) if dog.get("breed") else None, f"{dog['age_years']:g}살" if dog.get("age_years") is not None else None,

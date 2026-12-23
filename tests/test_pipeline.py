@@ -608,3 +608,15 @@ def test_lasting_state_is_not_repeat(services):
         t += timedelta(hours=20)
         out = consult(ConsultIn(dog_id=1, message=msg), services, t)
     assert out.symptoms == ["혹"] and out.level == "주의"
+
+
+@pytest.mark.parametrize("message", ["네" + " " * 1990 + "알겠습니다", "그거" + " " * 1990 + "먹었어요",
+                                     "네" + "\n" * 1990 + "감사해요"])
+def test_long_whitespace_is_fast(services, message):
+    """'네' 뒤에 공백이 길게 이어져도 바로 끝납니다. (전에는 공백 200칸에 4분 넘게 걸려 서버가 멈췄음, 12차 점검)"""
+    import time
+    a = consult(ConsultIn(dog_id=1, message="초콜릿 먹어도 되나요?"), services, NOW)
+    t = time.time()
+    consult(ConsultIn(dog_id=1, message=message, conversation_id=a.conversation_id), services,
+            NOW + timedelta(minutes=1))
+    assert time.time() - t < 2
