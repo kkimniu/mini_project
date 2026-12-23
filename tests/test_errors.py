@@ -229,3 +229,27 @@ def test_blank_settings_use_defaults(monkeypatch):
     st = get_settings()
     assert st.claude_model == "claude-haiku-5-5" and st.embedding_model == "BAAI/bge-m3"
     assert st.rag_min_score == 0.55 and st.rag_top_k == 4
+
+
+def test_db_down_gives_503_with_reason(monkeypatch):
+    """DB 주소가 틀리면 /health와 다른 API가 원인을 알려 주는 503을 돌려줍니다."""
+    from api import config
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://postgres:x@127.0.0.1:1/none")
+    monkeypatch.setattr(config, "load_dotenv", lambda *a, **k: None, raising=False)
+    main.get_services.cache_clear()
+    try:
+        c = TestClient(main.app, raise_server_exceptions=False)
+        for path in ("/health", "/dogs"):
+            r = c.get(path)
+            assert r.status_code == 503 and "데이터베이스" in r.json()["detail"], path
+    finally:
+        main.get_services.cache_clear()
+
+
+def test_health_ok_with_memory_repo(services):
+    main.app.dependency_overrides[main.get_services] = lambda: services
+    try:
+        assert TestClient(main.app).get("/health").json() == {"status": "ok"}
+    finally:
+        main.app.dependency_overrides.clear()

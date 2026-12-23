@@ -186,57 +186,14 @@ def _name_spans(text: str, name: str, pos: list[int]) -> list[tuple[int, int]]:
     return spans
 
 
-def _mentions_name(text: str, name: str) -> bool:
-    """글에 강아지 이름이 있으면 True. '고양이' 안의 '양이'처럼 다른 낱말 안의 글자는 세지 않습니다."""
-    return any(_BEFORE_OK.search(text[:m.start()]) for m in _name_pattern(name).finditer(text))
-
-
-# 다른 동물 이야기면 응급 규칙을 건너뛰고 AI가 판단합니다. AI가 관계없는 질문으로 보면 기록에 남기지 않습니다.
-OTHER_ANIMALS = ("고양이", "냥이", "햄스터", "토끼", "앵무새", "기니피그", "고슴도치", "페럿")
-_ANIMAL_SUBJECT_PARTICLE = re.compile(r"(?:이가|이는|이도|가|는|이|도)")
-# 다른 동물이 나와도 다치거나 먹은 쪽이 우리 강아지인 말입니다. 있으면 우리 강아지 이야기로 봅니다.
-DOG_SIDE_WORDS = ("할퀴", "물어서", "물려", "물렸", "물었", "공격", "남긴", "먹던", "뜯어놓", "키우는데", "키우고",
-                  "얘가", "얘만", "얘도", "우리애", "애가")
-
-
-def _animal_is_subject(norm: str) -> bool:
-    """다른 동물이 주어이면 True. 예: '고양이가 토했어요', '고양이 경련해요'(동물 바로 뒤에 증상)
-
-    '고양이 사료 먹고 경련해요'처럼 동물 이름이 꾸미는 말이면 False입니다.
-    """
-    for animal in OTHER_ANIMALS:
-        for m in re.finditer(animal, norm):
-            rest = norm[m.end():]
-            if _ANIMAL_SUBJECT_PARTICLE.match(rest):
-                return True
-            if any(pattern.match(rest) for _, pattern in _EMERGENCY_RE):
-                return True
-            if any(rest.startswith(k) for keys in SYMPTOM_KEYWORDS.values() for k in keys):
-                return True
-    return False
-
-
-def about_other_animal(text: str, dog_name: str | None = None) -> bool:
-    """다른 동물 이야기면 True: 다른 동물이 주어이고, 강아지 쪽 말('강아지', 이름, '할퀴어서' 등)이 없음."""
-    norm = _normalize(text)
-    if not _animal_is_subject(norm):
-        return False
-    if any(w in norm for w in ("강아지", "댕댕이", "멍멍이") + DOG_SIDE_WORDS):
-        return False
-    name = _normalize(dog_name or "")
-    return not (name and _mentions_name(text, name))
-
-
 def check_emergency(text: str, dog_name: str | None = None) -> EmergencyRule | None:
     """응급 키워드가 있으면 그 규칙을, 없으면 None을 돌려줍니다.
 
     키워드 바로 뒤가 '안 먹었어요' 같은 부정이나 '먹으면 위험해요?' 같은 가정이면 건너뜁니다.
     이런 글은 AI가 판단합니다. 같은 키워드가 한 번이라도 그냥 나오면 응급입니다.
-    '고양이가 초콜릿을 먹었어요'처럼 다른 동물 이야기도 AI에게 맡깁니다.
     키워드가 강아지 이름 자리('포도가 토했어요'의 '포도')에 딱 맞게 들어 있을 때만 무시합니다.
+    강아지 전용 앱이라, 다른 동물 이름이 함께 나와도 이 강아지의 일로 봅니다(놓치지 않기 위해).
     """
-    if about_other_animal(text, dog_name):
-        return None
     pos = [i for i, c in enumerate(text) if not _SKIP_CHARS.match(c)]
     norm = "".join(text[i] for i in pos)
     name = _normalize(dog_name or "")

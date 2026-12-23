@@ -104,8 +104,31 @@ def _build_services() -> Services:
     )
 
 
+DB_ERROR = "데이터베이스에 연결하지 못했습니다. PostgreSQL이 켜져 있는지, .env의 DATABASE_URL이 맞는지 확인해 주세요."
+
+
+def _is_db_error(e: Exception) -> bool:
+    try:
+        import psycopg
+    except ImportError:
+        return False
+    return isinstance(e, psycopg.OperationalError)
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(_request: Request, exc: Exception) -> JSONResponse:
+    """DB 연결 문제는 원인을 알 수 있게 503으로, 나머지는 500으로 돌려줍니다."""
+    if _is_db_error(exc):
+        return JSONResponse(status_code=503, content={"detail": DB_ERROR})
+    log.exception("예상하지 못한 오류", exc_info=exc)
+    return JSONResponse(status_code=500, content={"detail": "Internal Server Error"})
+
+
 @app.get("/health")
-def health() -> dict:
+def health(s: Services = Depends(get_services)) -> dict:
+    """서버가 켜져 있고 DB에도 연결되면 ok. DB에 못 붙으면 503입니다. (start_windows.bat이 봅니다)"""
+    if isinstance(s.repo, PostgresRepository):
+        s.repo._execute("SELECT 1")
     return {"status": "ok"}
 
 

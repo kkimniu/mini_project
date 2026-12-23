@@ -121,7 +121,8 @@ class PostgresRepository:
         from pgvector.psycopg import register_vector
         from psycopg.rows import dict_row
 
-        conn = psycopg.connect(self.database_url, autocommit=True, row_factory=dict_row)
+        # 주소가 틀려 응답이 없을 때 오래 기다리지 않게 5초로 끊습니다.
+        conn = psycopg.connect(self.database_url, autocommit=True, row_factory=dict_row, connect_timeout=5)
         conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
         register_vector(conn)
         return conn

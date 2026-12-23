@@ -31,19 +31,21 @@ if not exist ".venv\Scripts\python.exe" (
 )
 
 rem 이미 켜져 있으면 다시 켜지 않습니다. (두 번 실행하면 창과 화면이 겹치기 때문입니다)
-curl.exe -sf -o nul -m 2 http://127.0.0.1:8000/health
-if not errorlevel 1 (
+call :health
+if "%CODE%"=="200" (
     echo AI 서버가 이미 켜져 있습니다.
     goto api_ready
 )
+if "%CODE%"=="503" goto db_error
 start "병원갈까 AI 서버" cmd /k ".venv\Scripts\python.exe -m uvicorn api.main:app"
 
 rem AI 서버가 응답할 때까지 1초마다 확인합니다. 화면이 먼저 뜨면 '연결하지 못했습니다'가 나오기 때문입니다.
 echo AI 서버가 켜질 때까지 기다립니다...
 set /a TRIES=0
 :wait_api
-curl.exe -sf -o nul -m 2 http://127.0.0.1:8000/health
-if not errorlevel 1 goto api_ready
+call :health
+if "%CODE%"=="200" goto api_ready
+if "%CODE%"=="503" goto db_error
 set /a TRIES+=1
 if %TRIES% geq 60 (
     echo 60초가 지나도 AI 서버가 응답하지 않습니다. "병원갈까 AI 서버" 창의 오류를 확인해 주세요.
@@ -67,3 +69,16 @@ echo.
 echo 잠시 뒤 브라우저에 화면이 열립니다: http://localhost:8501
 :done
 ping -n 6 127.0.0.1 > nul
+exit /b 0
+
+:health
+rem /health 응답 코드를 CODE에 담습니다. 200 정상, 503 DB 연결 실패, 000 서버 꺼짐
+set CODE=000
+for /f %%c in ('curl.exe -s -o nul -m 8 -w "%%{http_code}" http://127.0.0.1:8000/health') do set CODE=%%c
+exit /b 0
+
+:db_error
+echo AI 서버는 켜졌지만 데이터베이스(PostgreSQL)에 연결하지 못했습니다.
+echo PostgreSQL을 켰는지, .env의 DATABASE_URL이 맞는지 확인해 주세요. (docs\setup_windows.md 참고)
+pause
+exit /b 1
