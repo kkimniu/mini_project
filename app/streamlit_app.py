@@ -135,6 +135,14 @@ def answer_md(text: str) -> str:
     return "  \n".join(out)
 
 
+def eul_reul(name: str) -> str:
+    """이름 뒤에 '을'이나 '를'을 붙입니다. 예: '콩이를', '보리를', '밤톨을'. 한글로 끝나지 않으면 '을(를)'."""
+    last = name.strip()[-1:] or " "
+    if not "가" <= last <= "힣":
+        return f"{name}을(를)"
+    return f"{name}{'을' if (ord(last) - 0xAC00) % 28 else '를'}"
+
+
 def plain(text: str, one_line: bool = True) -> str:
     """사용자 글·공공데이터처럼 서식이 아닌 글을 글자 그대로 보이게 합니다.
 
@@ -219,8 +227,9 @@ def register_form(first: bool) -> None:
         breed = st.text_input("견종", max_chars=50)
         c1, c2 = st.columns(2)
         # 모르는 칸은 비워 두면 저장하지 않습니다. 임의 값이 AI 판단에 쓰이지 않게 하기 위해서입니다.
-        age = c1.number_input("나이(살)", 0.0, 30.0, None, 0.5, placeholder="모름")
-        weight = c2.number_input("체중(kg)", 0.1, 100.0, None, 0.1, placeholder="모름")
+        # '3.00'이 아니라 '3', '3.5'처럼 보이게 합니다.
+        age = c1.number_input("나이(살)", 0.0, 30.0, None, 0.5, format="%g", placeholder="모름")
+        weight = c2.number_input("체중(kg)", 0.1, 100.0, None, 0.1, format="%g", placeholder="모름")
         sex = c1.selectbox("성별", ["수컷", "암컷"], index=None, placeholder="모름")
         neutered = c2.selectbox("중성화", ["했음", "안 했음"], index=None, placeholder="모름")
         conditions = st.text_input("지병 (없으면 비워 두세요)", max_chars=500)
@@ -235,7 +244,7 @@ def register_form(first: bool) -> None:
             conditions=conditions.strip() or None))
         # 사이드바 위젯이 이미 그려진 뒤라 바로 바꾸면 오류가 납니다. 다음 실행 때 위젯보다 먼저 바꿉니다.
         st.session_state["next"] = {"dog_id": new["id"], "page": "증상 상담"}
-        st.session_state["flash"] = f"{plain(new['name'])}을(를) 등록했습니다. 증상을 상담해 보세요."
+        st.session_state["flash"] = f"{eul_reul(plain(new['name']))} 등록했습니다. 증상을 상담해 보세요."
         st.rerun()
 
 
