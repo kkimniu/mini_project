@@ -13,19 +13,30 @@ DISCLAIMER = (
 )
 
 
+def _clean(v):
+    """글이면 DB에 넣을 수 없는 NUL 문자를 빼고 앞뒤 공백을 지웁니다."""
+    return v.replace("\x00", "").strip() if isinstance(v, str) else v
+
+
 class DogIn(BaseModel):
     name: str = Field(min_length=1, max_length=50)
-
-    @field_validator("name", mode="before")
-    @classmethod
-    def _strip_name(cls, v):
-        return v.strip() if isinstance(v, str) else v
-    breed: str | None = None
-    age_years: float | None = Field(default=None, ge=0, le=30)
-    weight_kg: float | None = Field(default=None, gt=0, le=100)
+    breed: str | None = Field(default=None, max_length=50)
+    age_years: float | None = Field(default=None, ge=0, le=30, allow_inf_nan=False)
+    weight_kg: float | None = Field(default=None, gt=0, le=100, allow_inf_nan=False)
     sex: Literal["수컷", "암컷"] | None = None
     neutered: bool | None = None
     conditions: str | None = Field(default=None, max_length=500)
+
+    @field_validator("name", "breed", "conditions", mode="before")
+    @classmethod
+    def _clean_text(cls, v):
+        return _clean(v)
+
+    @field_validator("breed", "conditions")
+    @classmethod
+    def _empty_to_none(cls, v):
+        """공백뿐인 견종·지병은 적지 않은 것으로 봅니다."""
+        return v or None
 
 
 class Dog(DogIn):
@@ -35,6 +46,7 @@ class Dog(DogIn):
 class ConsultIn(BaseModel):
     dog_id: int
     message: str = Field(min_length=1, max_length=2000)
+    conversation_id: int | None = Field(default=None, description="이어서 할 대화방. 비우면 새 대화방을 만듭니다")
     location: str | None = Field(
         default=None, max_length=200, description="병원 검색용 주소나 동네 이름"
     )
@@ -42,8 +54,8 @@ class ConsultIn(BaseModel):
     @field_validator("message", "location", mode="before")
     @classmethod
     def _strip(cls, v):
-        """앞뒤 공백을 지웁니다. 공백뿐인 위치는 위치가 없는 것으로 봅니다."""
-        return v.strip() if isinstance(v, str) else v
+        """NUL 문자와 앞뒤 공백을 지웁니다. 공백뿐인 위치는 위치가 없는 것으로 봅니다."""
+        return _clean(v)
 
     @field_validator("location")
     @classmethod
@@ -80,9 +92,20 @@ class Record(BaseModel):
     sources: list[Source] = []
     hospitals: list[Hospital] = []
     rule: str | None = None
+    conversation_id: int | None = None
 
 
 class ConsultOut(Record):
     disclaimer: str = DISCLAIMER
     notice: str | None = None
     location_label: str | None = None  # 병원을 찾은 기준 위치 (카카오가 찾은 주소)
+
+
+class Conversation(BaseModel):
+    """대화방 하나."""
+
+    id: int
+    dog_id: int
+    title: str
+    created_at: datetime
+    updated_at: datetime

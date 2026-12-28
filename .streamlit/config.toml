@@ -1,3 +1,7 @@
 [browser]
 # 사용 통계를 Streamlit 서버로 보내지 않습니다.
 gatherUsageStats = false
+
+[client]
+# 오른쪽 위 'Deploy' 같은 영어 개발자 메뉴를 숨깁니다.
+toolbarMode = "minimal"

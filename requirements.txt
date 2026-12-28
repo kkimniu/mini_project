@@ -18,7 +18,7 @@ torch>=2.3
 pyproj>=3.6
 
 # 화면
-streamlit>=1.38
+streamlit>=1.68
 pandas>=2.2
 
 # 테스트

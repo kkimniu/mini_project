@@ -21,7 +21,7 @@ Docker 없이 Windows PC에 직접 설치하는 방법입니다.
 ```bash
 git clone https://github.com/kkimniu/mini_project.git
 cd mini_project
-git checkout claude/skeleton-1797838532
+git checkout develop
 uv venv --python 3.12 .venv
 ```
 
@@ -95,7 +95,7 @@ cp .env.example .env
 | `DATABASE_URL` | `postgresql://postgres:<비밀번호>@localhost:5432/hospital_galkka`. 비우면 메모리 저장소를 씁니다. (서버를 끄면 기록이 사라짐) |
 | `KAKAO_REST_API_KEY` | 카카오 개발자 사이트의 REST API 키 |
 
-- 카카오 앱에서 **카카오맵 사용 설정을 켜야** 합니다. 끄면 `disabled OPEN_MAP_AND_LOCAL service` 오류가 나고 병원 안내만 빠집니다.
+- 카카오 앱에서 **카카오맵 사용 설정을 켜야** 합니다. 끄면 화면에 "카카오 API 권한이 없어 위치를 찾지 못했습니다"가 나오고 병원 안내만 빠집니다.
 - 비밀번호에 `@`, `:`, `/` 같은 특수문자가 있으면 URL 인코딩이 필요합니다.
 - `.env`는 깃허브에 올리지 않습니다.
 - `.env`를 편집기에 열어 둔 채 다른 곳에서 바꾸면, 편집기의 예전 내용을 저장할 때 덮어써집니다. 탭을 닫았다가 다시 여세요.
@@ -109,10 +109,10 @@ cp .env.example .env
 강아지 2마리(콩이, 초코)와 콩이의 구토 기록 2건이 들어갑니다. 병원은 넣지 않으므로 아래 `load_hospitals`로 실제 병원을 넣습니다.
 다시 넣으려면 `--reset`을 붙입니다.
 
-실제 데이터는 `api/data/README.md`의 안내대로 내려받은 뒤 넣습니다. (AI Hub는 승인이 필요합니다. 이 단계는 아직 해 보지 않았습니다.)
+실제 데이터는 `api/data/README.md`의 안내대로 내려받은 뒤 넣습니다. (AI Hub는 승인이 필요합니다. 받은 zip은 `api/data/aihub_qa/`에 압축을 풀어 둡니다.)
 
 ```bash
-.venv/Scripts/python.exe -m api.scripts.ingest_aihub api/data/aihub --limit 3000
+.venv/Scripts/python.exe -m api.scripts.ingest_aihub api/data/aihub_qa --keywords "" --limit 30000
 .venv/Scripts/python.exe -m api.scripts.load_hospitals api/data/animal_hospitals.csv
 ```
 
@@ -122,7 +122,7 @@ cp .env.example .env
 .venv/Scripts/python.exe -m pytest -q
 ```
 
-PostgreSQL 테스트까지 돌리려면 테스트용 DB(예: `hg_test`, `vector` 확장 포함)를 만들고 `TEST_DATABASE_URL`에 주소를 넣습니다. 이 PC에서는 62개가 모두 통과했습니다.
+PostgreSQL 테스트까지 돌리려면 테스트용 DB(예: `hg_test`, `vector` 확장 포함)를 만들고 `TEST_DATABASE_URL`에 주소를 넣습니다. 이 PC에서는 164개가 모두 통과했습니다.
 
 ## 9. 서버 두 개 실행
 

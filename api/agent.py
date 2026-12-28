@@ -39,13 +39,20 @@ SYSTEM_PROMPT = """당신은 '병원갈까'의 반려견 건강 상담 도우미
 - 높임말은 보호자에게만 씁니다. 강아지에게는 '드시다', '주무시다' 대신 '먹다', '자다'를 씁니다.
 - 집에서 확인할 것은 줄을 바꿔 '1. ', '2. ' 번호 목록으로 한 줄에 하나씩 씁니다.
 
+이어지는 대화
+- 메시지 앞에 [같은 대화의 앞 내용]이 있으면 같은 강아지에 대한 이어지는 대화입니다.
+  '그럼', '아까', '그거' 같은 말은 앞 내용을 보고 이해합니다.
+- 응급도, related, question_only는 [이번 메시지]를 기준으로 정합니다.
+  앞 내용의 증상이 지금도 이어지고 있으면 함께 고려합니다.
+- 앞 답변을 그대로 되풀이하지 않고, 이번 메시지에 필요한 것만 답합니다.
+
 마지막 답은 정해진 JSON 형식으로만 씁니다.
 reasons에는 판정 이유를 짧은 문장으로 2~4개 적습니다.
 - 이유는 고른 응급도 하나와 맞게 씁니다. 다른 응급도와 비교하거나 "낮추지 않았다"처럼 쓰지 않습니다.
 - 자료를 찾지 못했다는 내용은 answer에만 쓰고 reasons에는 쓰지 않습니다. (프로그램이 따로 붙입니다)
 used_doc_ids에는 실제로 근거로 쓴 자료의 doc_id만 적습니다.
-related는 이 강아지의 건강·증상에 대한 질문이면 true, 날씨처럼 관계없는 질문이나
-고양이처럼 다른 동물에 대한 질문이면 false로 적습니다. (false면 증상 기록에 남기지 않습니다)
+related는 이 강아지의 건강·증상에 대한 질문이면 true, 날씨처럼 강아지와 관계없는 질문이면
+false로 적습니다. (false면 증상 기록에 남기지 않습니다)
 question_only는 아직 일어나지 않은 일을 묻기만 한 질문이면 true로 적습니다.
 예: '타이레놀 먹여도 되나요?', '과산화수소로 토하게 해도 되나요?' (true면 증상 기록에 남기지 않습니다)
 - 이미 먹었거나, 이미 했거나, 지금 증상이 있으면 false입니다. 애매하면 false로 적습니다.
@@ -56,7 +63,8 @@ TOOLS = [
     {
         "name": "get_pet_profile",
         "description": "상담 중인 강아지의 프로필(이름, 견종, 나이, 체중, 성별, 중성화, 지병)과 "
-                       "최근 7일 동안의 증상 기록을 가져옵니다.",
+                       "최근 7일 동안의 증상 기록을 가져옵니다. now는 지금 한국 시각이고, "
+                       "기록의 date도 한국 시각입니다.",
         "strict": True,
         "input_schema": {"type": "object", "properties": {}, "required": [],
                          "additionalProperties": False},
@@ -135,6 +143,28 @@ class AgentResult:
     retrieved_docs: dict[int, dict] = field(default_factory=dict)
     related: bool = True  # False면 강아지 증상과 관계없는 질문
     question_only: bool = False  # True면 아직 일어나지 않은 일을 묻기만 한 질문
+
+
+def _parse_result(data: dict, retrieved: dict[int, dict]) -> AgentResult:
+    """AI가 돌려준 JSON의 값을 확인합니다. 형식이 틀리면 ValueError를 냅니다."""
+    level, answer, reasons = data["level"], data["answer"], data["reasons"]
+    ids = data["used_doc_ids"]
+    related, question_only = data.get("related", True), data.get("question_only", False)
+    if level not in ("응급", "주의", "관찰"):
+        raise ValueError("응급도가 올바르지 않습니다.")
+    if not isinstance(answer, str) or not answer.strip():
+        raise ValueError("답변이 비어 있습니다.")
+    if not isinstance(reasons, list) or not all(isinstance(r, str) for r in reasons):
+        raise ValueError("판정 이유가 글 목록이 아닙니다.")
+    if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+        raise ValueError("자료 번호가 숫자 목록이 아닙니다.")
+    if not isinstance(related, bool) or not isinstance(question_only, bool):
+        raise ValueError("related·question_only가 참/거짓이 아닙니다.")
+    return AgentResult(
+        level=level, answer=answer, reasons=reasons,
+        used_doc_ids=list(dict.fromkeys(ids)),  # 같은 자료를 여러 번 골라도 한 번만
+        retrieved_docs=retrieved, related=related, question_only=question_only,
+    )
 
 
 ToolFn = Callable[[dict], dict]
@@ -223,14 +253,8 @@ def run_agent(client, model: str, message: str, tools: dict[str, ToolFn]) -> Age
         if text is None:
             raise AgentError("AI 답변이 비어 있습니다.")
         try:
-            data = json.loads(text)
-            return AgentResult(
-                level=data["level"], answer=data["answer"], reasons=data["reasons"],
-                used_doc_ids=data["used_doc_ids"], retrieved_docs=retrieved,
-                related=data.get("related", True),
-                question_only=data.get("question_only", False),
-            )
-        except (json.JSONDecodeError, KeyError, TypeError) as e:
+            return _parse_result(json.loads(text), retrieved)
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError, AttributeError) as e:
             raise AgentError("AI 답변의 형식이 올바르지 않습니다. 다시 시도해 주세요.") from e
 
     raise AgentError("도구 호출이 너무 많아 상담을 멈췄습니다.")

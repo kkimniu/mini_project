@@ -67,3 +67,21 @@ def test_refusal_raises():
     client = FakeClient([NS(stop_reason="refusal", content=[])])
     with pytest.raises(AgentError):
         run_agent(client, "m", "x", {})
+
+
+GOOD = {"level": "관찰", "answer": "지켜봐 주세요.", "reasons": ["한 번뿐"], "used_doc_ids": [1, 1],
+        "related": True, "question_only": False}
+
+
+def test_same_doc_cited_once():
+    out = run_agent(FakeClient([final(GOOD)]), "m", "x", {})
+    assert out.used_doc_ids == [1]
+
+
+@pytest.mark.parametrize("bad", [
+    {"level": "위험"}, {"level": None}, {"answer": ""}, {"reasons": "이유"},
+    {"used_doc_ids": ["1"]}, {"related": "false"},
+])
+def test_wrong_output_values_are_agent_error(bad):
+    with pytest.raises(AgentError):
+        run_agent(FakeClient([final({**GOOD, **bad})]), "m", "x", {})

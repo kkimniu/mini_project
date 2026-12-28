@@ -8,13 +8,15 @@ import threading
 from contextlib import asynccontextmanager
 from functools import lru_cache
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from .agent import AgentError, run_agent
 from .config import get_settings
 from .db import MemoryRepository, PostgresRepository
 from .hospitals import KakaoGeocoder
-from .models import ConsultIn, ConsultOut, Dog, DogIn, Record
+from .models import ConsultIn, ConsultOut, Conversation, Dog, DogIn, Record
 from .pipeline import DogNotFound, Services, consult
 from .rag import BGEM3Embedder
 
@@ -38,6 +40,16 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="병원갈까 API", version="0.1.0", lifespan=lifespan)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """입력 오류를 422로 돌려줍니다.
+
+    보낸 값(input)은 빼고 돌려줍니다. NaN 같은 값은 JSON으로 다시 만들 수 없어 500이 되기 때문입니다.
+    """
+    detail = [{k: v for k, v in e.items() if k not in ("input", "ctx", "url")} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": detail})
 
 
 _services_lock = threading.Lock()
@@ -92,8 +104,31 @@ def _build_services() -> Services:
     )
 
 
+DB_ERROR = "데이터베이스에 연결하지 못했습니다. PostgreSQL이 켜져 있는지, .env의 DATABASE_URL이 맞는지 확인해 주세요."
+
+
+def _is_db_error(e: Exception) -> bool:
+    try:
+        import psycopg
+    except ImportError:
+        return False
+    return isinstance(e, psycopg.OperationalError)
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(_request: Request, exc: Exception) -> JSONResponse:
+    """DB 연결 문제는 원인을 알 수 있게 503으로, 나머지는 500으로 돌려줍니다."""
+    if _is_db_error(exc):
+        return JSONResponse(status_code=503, content={"detail": DB_ERROR})
+    log.exception("예상하지 못한 오류", exc_info=exc)
+    return JSONResponse(status_code=500, content={"detail": "Internal Server Error"})
+
+
 @app.get("/health")
-def health() -> dict:
+def health(s: Services = Depends(get_services)) -> dict:
+    """서버가 켜져 있고 DB에도 연결되면 ok. DB에 못 붙으면 503입니다. (start_windows.bat이 봅니다)"""
+    if isinstance(s.repo, PostgresRepository):
+        s.repo._execute("SELECT 1")
     return {"status": "ok"}
 
 
@@ -118,7 +153,25 @@ def get_dog(dog_id: int, s: Services = Depends(get_services)) -> Dog:
 @app.get("/dogs/{dog_id}/records", response_model=list[Record])
 def list_records(dog_id: int, limit: int = Query(50, ge=1, le=1000),
                  s: Services = Depends(get_services)) -> list[Record]:
+    if s.repo.get_dog(dog_id) is None:
+        raise HTTPException(404, "강아지를 찾을 수 없습니다.")
     return s.repo.list_records(dog_id, limit)
+
+
+@app.get("/dogs/{dog_id}/conversations", response_model=list[Conversation])
+def list_conversations(dog_id: int, s: Services = Depends(get_services)) -> list[Conversation]:
+    """강아지의 대화방 목록 (최근 대화가 위)."""
+    if s.repo.get_dog(dog_id) is None:
+        raise HTTPException(404, "강아지를 찾을 수 없습니다.")
+    return s.repo.list_conversations(dog_id)
+
+
+@app.get("/conversations/{conversation_id}/turns", response_model=list[ConsultOut])
+def list_turns(conversation_id: int, s: Services = Depends(get_services)) -> list[ConsultOut]:
+    """대화방의 질문과 답 (오래된 순)."""
+    if s.repo.get_conversation(conversation_id) is None:
+        raise HTTPException(404, "대화를 찾을 수 없습니다.")
+    return s.repo.list_turns(conversation_id)
 
 
 @app.post("/consult", response_model=ConsultOut)

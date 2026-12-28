@@ -10,31 +10,32 @@
   (오늘 세 번째 구토를 입력하면 반복 규칙으로 응급도가 한 단계 올라갑니다)
 
 병원은 넣지 않습니다. 실제 병원은 load_hospitals로 공공데이터를 넣습니다.
---reset은 이름이 '콩이'·'초코'인 강아지(기록 포함)만 지웁니다.
+--reset은 이 스크립트가 넣은 데모 강아지(기록 포함)만 지웁니다.
+같은 이름이라도 사용자가 직접 등록한 강아지는 지우지 않습니다.
 """
 
 import argparse
 import sys
 from datetime import datetime, timedelta, timezone
 
-from ..db import Repository
-from ..models import DogIn, Record
-
-DEMO_DOG_NAMES = ("콩이", "초코")
+from ..db import Repository, conversation_title
+from ..models import ConsultOut, DogIn, Record
 
 
 def seed(repo: Repository, now: datetime | None = None) -> dict[str, int]:
     """데모 데이터를 넣고 넣은 개수를 돌려줍니다."""
     now = now or datetime.now(timezone.utc)
-    kongi = repo.create_dog(DogIn(name="콩이", breed="말티즈", age_years=3, weight_kg=3.2))
-    repo.create_dog(DogIn(name="초코", breed="푸들", weight_kg=4.5))
+    kongi = repo.create_dog(DogIn(name="콩이", breed="말티즈", age_years=3, weight_kg=3.2), is_demo=True)
+    repo.create_dog(DogIn(name="초코", breed="푸들", weight_kg=4.5), is_demo=True)
 
     vomit_logs = (
         (timedelta(days=2), "밥 먹고 나서 한 번 토했어요."),
         (timedelta(days=1), "아침에 또 노란 토를 했어요."),
     )
     for ago, message in vomit_logs:
-        repo.save_record(Record(
+        # 기록마다 대화방을 하나씩 만들어, 증상 기록에서 '이 대화 열기'가 되게 합니다.
+        conv = repo.create_conversation(kongi.id, conversation_title(message), now - ago)
+        saved = repo.save_record(Record(
             dog_id=kongi.id,
             created_at=now - ago,
             message=message,
@@ -42,20 +43,20 @@ def seed(repo: Repository, now: datetime | None = None) -> dict[str, int]:
             level="관찰",
             answer="한 번뿐이고 기운이 있다면 집에서 지켜봐 주세요.",
             reasons=["데모 기록입니다."],
+            conversation_id=conv.id,
         ))
+        repo.add_turn(conv.id, ConsultOut(**saved.model_dump()))
 
     return {"dogs": 2, "records": len(vomit_logs)}
 
 
 def reset_demo(conn) -> None:
-    """데모 데이터만 지웁니다. 상담 기록은 강아지를 지울 때 함께 지워집니다."""
-    conn.execute("DELETE FROM dogs WHERE name = ANY(%s)", (list(DEMO_DOG_NAMES),))
+    """데모 강아지만 지웁니다. 상담 기록은 강아지를 지울 때 함께 지워집니다."""
+    conn.execute("DELETE FROM dogs WHERE is_demo")
 
 
 def demo_exists(conn) -> bool:
-    row = conn.execute(
-        "SELECT count(*) AS n FROM dogs WHERE name = ANY(%s)", (list(DEMO_DOG_NAMES),)
-    ).fetchone()
+    row = conn.execute("SELECT count(*) AS n FROM dogs WHERE is_demo").fetchone()
     return row["n"] > 0
 
 
@@ -64,22 +65,12 @@ def main() -> int:
     p.add_argument("--reset", action="store_true", help="데모 데이터를 지우고 다시 넣습니다")
     a = p.parse_args()
 
-    from ..config import get_settings
-
-    url = get_settings().database_url
-    if not url:
-        print("DATABASE_URL이 없습니다. .env에 DATABASE_URL을 적고 다시 실행해 주세요.\n"
-              "예: DATABASE_URL=postgresql://postgres:비밀번호@localhost:5432/hospital_galkka",
-              file=sys.stderr)
-        return 1
-
-    from ..db import PostgresRepository
+    from ._db import open_repo
 
     try:
-        repo = PostgresRepository(url)
-    except Exception as e:  # 연결 실패 원인을 짧게 알려 줍니다.
-        print(f"데이터베이스에 연결하지 못했습니다: {e}", file=sys.stderr)
-        return 1
+        repo = open_repo()
+    except SystemExit as e:
+        return e.code
     repo.init_schema()
 
     if a.reset:
