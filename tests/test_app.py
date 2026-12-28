@@ -366,3 +366,39 @@ def test_same_name_dogs_consult_the_chosen_one(monkeypatch):
     at.run()
     _send(at, "토했어요")
     assert sent == [1]
+
+
+def test_eul_reul():
+    """등록 문구의 조사: 받침이 있으면 '을', 없으면 '를'."""
+    import ast
+    tree = ast.parse(open(APP, encoding="utf8").read())
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "eul_reul")
+    ns: dict = {}
+    exec(compile(ast.Module([fn], []), APP, "exec"), ns)
+    f = ns["eul_reul"]
+    assert f("콩이") == "콩이를" and f("밤톨") == "밤톨을" and f("Max") == "Max을(를)"
+
+
+def test_register_shows_plain_numbers_and_particle(monkeypatch):
+    """나이·체중은 '3', '3.5'로 보이고, 등록 문구는 '콩이를 등록했습니다'입니다."""
+    dogs = []
+
+    def fake(method, url, timeout=None, **kw):
+        path = httpx.URL(url).path
+        if path == "/dogs" and method == "POST":
+            dogs.append({"id": 1, **kw["json"]})
+            return Resp(200, dogs[-1])
+        if path == "/dogs":
+            return Resp(200, dogs)
+        return Resp(200, [])
+
+    monkeypatch.setattr(httpx, "request", fake)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    assert [n.proto.format for n in at.number_input] == ["%g", "%g"]
+    at.text_input[0].input("콩이")
+    at.number_input[0].set_value(3.0)
+    at.number_input[1].set_value(3.5)
+    at.button[0].click()
+    at.run()
+    assert any("콩이를 등록했습니다" in s.value for s in at.success)
